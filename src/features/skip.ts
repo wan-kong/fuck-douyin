@@ -29,6 +29,7 @@ const AD_BADGE_PATH_PREFIX = 'M9.492 2.004';
 
 let isSkipping = false;
 let timer: number | undefined;
+let skipUpUntil = 0;
 
 function detectInterval(): number {
   const value = config.video.detectInterval;
@@ -42,17 +43,67 @@ function isFeedHost(): boolean {
   return location.hostname === 'www.douyin.com' || location.hostname === 'douyin.com';
 }
 
-function simulateArrowDown(): void {
+// Keep the direction through the next scan, but don't send a later autoplay
+// back to the previous video after the user has stopped scrolling.
+function rememberDirection(up: boolean): void {
+  skipUpUntil = up ? performance.now() + MAX_DETECT_INTERVAL_MS + COOLDOWN_MS : 0;
+}
+
+function isFeedInput(event: Event): boolean {
+  if (!event.isTrusted || !config.enabled) return false;
+  const target = event.target;
+  if (!(target instanceof Element)) return true;
+  if (target instanceof HTMLElement && target.isContentEditable) return false;
+  return !target.closest('#fd-root-box, input, textarea, select') && !isInSidebar(target);
+}
+
+function trackFeedDirection(): void {
+  const options = { capture: true, passive: true };
+  window.addEventListener('wheel', (event) => {
+    if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
+    if (isFeedInput(event)) rememberDirection(event.deltaY < 0);
+  }, options);
+
+  window.addEventListener('keydown', (event) => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (isFeedInput(event)) rememberDirection(event.key === 'ArrowUp');
+  }, options);
+
+  let start: Touch | undefined;
+  window.addEventListener('touchstart', (event) => {
+    start = event.touches.length === 1 && isFeedInput(event) ? event.touches[0] : undefined;
+  }, options);
+  window.addEventListener('touchcancel', () => {
+    start = undefined;
+  }, options);
+  window.addEventListener('touchend', (event) => {
+    const end = event.changedTouches[0];
+    if (!start || !end || end.identifier !== start.identifier) return;
+    const dx = end.clientX - start.clientX;
+    const dy = end.clientY - start.clientY;
+    start = undefined;
+    // Pulling the video down reveals the previous item.
+    if (Math.abs(dy) > Math.max(24, Math.abs(dx))) rememberDirection(dy > 0);
+  }, options);
+}
+
+function simulateFeedNavigation(): void {
+  const up = performance.now() < skipUpUntil;
+  const key = up ? 'ArrowUp' : 'ArrowDown';
+  const keyCode = up ? 38 : 40;
+  // Consecutive skippable items should keep moving in the same direction.
+  rememberDirection(up);
   const target = document.activeElement instanceof HTMLElement
     ? document.activeElement
     : document.body || document.documentElement || document;
 
   target.dispatchEvent(
     new KeyboardEvent('keydown', {
-      key: 'ArrowDown',
-      code: 'ArrowDown',
-      keyCode: 40,
-      which: 40,
+      key,
+      code: key,
+      keyCode,
+      which: keyCode,
       bubbles: true,
       cancelable: true,
     }),
@@ -81,7 +132,7 @@ function executeSkip(): void {
   if (isSkipping) return;
 
   isSkipping = true;
-  simulateArrowDown();
+  simulateFeedNavigation();
   window.setTimeout(() => {
     isSkipping = false;
   }, COOLDOWN_MS);
@@ -254,6 +305,7 @@ function runLoop(): void {
 
 function startLoop(): void {
   if (timer !== undefined) return;
+  trackFeedDirection();
   runLoop();
 }
 
