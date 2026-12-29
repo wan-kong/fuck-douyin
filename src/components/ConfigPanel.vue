@@ -1,19 +1,34 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref, useTemplateRef } from 'vue';
 import ToggleRow from './ToggleRow.vue';
 import FdSwitch from './FdSwitch.vue';
 import FdIcon from './FdIcon.vue';
 import { config, resetConfig, activeCount } from '@/config/store';
-import { SCHEMA, type GroupId } from '@/config/schema';
+import { SCHEMA, type ConfigGroup, type ConfigValue, type GroupId } from '@/config/schema';
+import { isLiveHost } from '@/core/hosts';
+import { issues } from '@/core/diagnostics';
 
 defineEmits<{ close: [] }>();
 
-const active = ref<GroupId>('video');
-const activeGroup = computed(() => SCHEMA.find((g) => g.id === active.value)!);
+const version = __APP_VERSION__;
+const active = ref<GroupId>(isLiveHost(location.hostname) ? 'live' : 'video');
+const activeGroup = computed<ConfigGroup>(() => SCHEMA.find((g) => g.id === active.value)!);
+const values = computed<Record<string, ConfigValue>>(() => config[active.value]);
+const messages = computed(() => Object.values(issues));
+const closeButton = useTemplateRef('closeButton');
+onMounted(() => closeButton.value?.focus({ preventScroll: true }));
 </script>
 
 <template>
-  <div class="panel" :class="{ off: !config.enabled }">
+  <div
+    class="panel"
+    role="dialog"
+    aria-label="抖音净化设置"
+    @keydown.stop
+    @keydown.esc.prevent="$emit('close')"
+    @click.stop
+    @wheel.stop
+  >
     <!-- header -->
     <header class="head">
       <div class="brand">
@@ -23,7 +38,7 @@ const activeGroup = computed(() => SCHEMA.find((g) => g.id === active.value)!);
           <div class="sub">{{ activeGroup.subtitle }}</div>
         </div>
       </div>
-      <button class="close" type="button" aria-label="关闭" @click="$emit('close')">
+      <button ref="closeButton" class="close" type="button" aria-label="关闭" @click="$emit('close')">
         <FdIcon name="RiCloseLine" :size="18" />
       </button>
     </header>
@@ -34,17 +49,18 @@ const activeGroup = computed(() => SCHEMA.find((g) => g.id === active.value)!);
         <span class="master-label">总开关</span>
         <span class="master-hint">{{ config.enabled ? '功能已启用' : '已全部暂停' }}</span>
       </div>
-      <FdSwitch v-model="config.enabled" />
+      <FdSwitch v-model="config.enabled" aria-label="总开关" />
     </div>
 
     <!-- tabs -->
-    <nav class="tabs" :style="{ '--idx': active === 'video' ? 0 : 1 }">
+    <nav class="tabs" aria-label="功能分组" :style="{ '--idx': active === 'video' ? 0 : 1 }">
       <span class="indicator" aria-hidden="true" />
       <button
         v-for="g in SCHEMA"
         :key="g.id"
         type="button"
         class="tab"
+        :aria-pressed="active === g.id"
         :class="{ active: active === g.id }"
         @click="active = g.id"
       >
@@ -56,13 +72,16 @@ const activeGroup = computed(() => SCHEMA.find((g) => g.id === active.value)!);
 
     <!-- body -->
     <div class="body">
+      <div v-if="messages.length" class="issues" role="status">
+        <p v-for="message in messages" :key="message">{{ message }}</p>
+      </div>
       <transition name="swap" mode="out-in">
         <div :key="active" class="list">
           <ToggleRow
             v-for="item in activeGroup.items"
             :key="item.key"
             :item="item"
-            v-model="config[active][item.key]"
+            v-model="values[item.key]"
             :disabled="!config.enabled || item.disabled"
           />
         </div>
@@ -75,7 +94,7 @@ const activeGroup = computed(() => SCHEMA.find((g) => g.id === active.value)!);
         <FdIcon name="RiRefreshLine" :size="14" />
         <span>恢复默认</span>
       </button>
-      <span class="ver">v0.1.0</span>
+      <span class="ver">v{{ version }}</span>
     </footer>
   </div>
 </template>
@@ -84,8 +103,6 @@ const activeGroup = computed(() => SCHEMA.find((g) => g.id === active.value)!);
 .panel {
   display: flex;
   flex-direction: column;
-  width: min(304px, calc(100vw - 24px));
-  height: min(468px, calc(100vh - 84px));
   background: var(--fd-bg);
   backdrop-filter: blur(18px) saturate(140%);
   -webkit-backdrop-filter: blur(18px) saturate(140%);
@@ -94,7 +111,12 @@ const activeGroup = computed(() => SCHEMA.find((g) => g.id === active.value)!);
   box-shadow:
     0 0 24px rgba(0, 0, 0, 0.42),
     inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.head, .master, .tabs, .foot {
+  flex-shrink: 0;
 }
 
 /* header */
@@ -243,9 +265,15 @@ const activeGroup = computed(() => SCHEMA.find((g) => g.id === active.value)!);
 /* body */
 .body {
   flex: 1 1 auto;
-  min-height: 0;
+  min-height: 80px;
   overflow-y: auto;
   padding: 7px 6px 4px;
+}
+.issues {
+  margin: 2px 10px 6px;
+  color: #ffd296;
+  font-size: 11px;
+  overflow-wrap: anywhere;
 }
 .list {
   display: flex;

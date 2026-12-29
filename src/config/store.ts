@@ -1,62 +1,73 @@
-/**
- * Reactive config store.
- *
- * - Loads persisted config, deep-merged over schema defaults (so newly added
- *   features get their default without wiping the user's existing choices).
- * - Persists every change automatically via a deep watcher.
- * - Uses Tampermonkey's GM_getValue/GM_setValue when available, and falls back
- *   to localStorage so the panel also works in a plain `vite dev` browser.
- */
-
 import { reactive, watch } from 'vue';
-import { loadValue, saveValue } from './storage';
+import { loadValue, onValueChange, saveValue } from './storage';
 import {
   createDefaultConfig,
+  normalizeConfig,
   SCHEMA,
   type AppConfig,
+  type ConfigValue,
   type GroupId,
 } from './schema';
 
 const STORAGE_KEY = 'fd_config';
 
-/** Merge persisted values over defaults, keeping only keys known to the schema. */
-function hydrate(): AppConfig {
-  const defaults = createDefaultConfig();
-  const stored = loadValue<Partial<AppConfig> | null>(STORAGE_KEY, null);
-  if (!stored) return defaults;
+function readConfig(onError?: AppConfig): AppConfig {
+  return normalizeConfig(loadValue<unknown>(STORAGE_KEY, null, onError));
+}
 
-  if (typeof stored.enabled === 'boolean') defaults.enabled = stored.enabled;
-  for (const group of SCHEMA) {
-    const storedGroup = stored[group.id];
-    if (!storedGroup) continue;
-    for (const item of group.items) {
-      const value = storedGroup[item.key];
-      const type = item.type ?? 'boolean';
-      if (type === 'boolean' && typeof value === 'boolean') {
-        defaults[group.id][item.key] = value;
-      }
-      if (type === 'number' && typeof value === 'number' && Number.isFinite(value)) {
-        defaults[group.id][item.key] = value;
+export const config = reactive(readConfig());
+
+/** Keep group references stable for UI bindings and feature watchers. */
+function applyConfig(next: AppConfig): void {
+  config.enabled = next.enabled;
+  for (const { id } of SCHEMA) Object.assign(config[id], next[id]);
+}
+
+export function startConfigSync(): () => void {
+  let baseline = normalizeConfig(config);
+
+  // A second tab may have saved a different option before we received its
+  // change event. Only overlay local edits onto the most recent snapshot.
+  function sync(): void {
+    const next = readConfig(baseline);
+    const local = normalizeConfig(config);
+    let changed = false;
+    if (local.enabled !== baseline.enabled && local.enabled !== next.enabled) {
+      next.enabled = local.enabled;
+      changed = true;
+    }
+
+    for (const { id, items } of SCHEMA) {
+      const before: Record<string, ConfigValue> = baseline[id];
+      const values: Record<string, ConfigValue> = local[id];
+      const merged: Record<string, ConfigValue> = next[id];
+      for (const { key } of items) {
+        if (values[key] !== before[key] && values[key] !== merged[key]) {
+          merged[key] = values[key];
+          changed = true;
+        }
       }
     }
+
+    // The watcher may run again after applying another tab's changes.
+    // Keep unsaved edits dirty if the manager temporarily denies writes.
+    if (!changed || saveValue(STORAGE_KEY, next)) baseline = next;
+    applyConfig(next);
   }
-  return defaults;
+
+  const unsubscribe = onValueChange(STORAGE_KEY, sync);
+  sync();
+  const stop = watch(config, sync, { deep: true });
+  return () => {
+    stop();
+    unsubscribe();
+  };
 }
 
-export const config = reactive<AppConfig>(hydrate());
-
-watch(config, (value) => saveValue(STORAGE_KEY, value), { deep: true });
-
-/** Reset every flag back to its schema default. */
 export function resetConfig(): void {
-  const defaults = createDefaultConfig();
-  config.enabled = defaults.enabled;
-  for (const group of SCHEMA) {
-    Object.assign(config[group.id], defaults[group.id]);
-  }
+  applyConfig(createDefaultConfig());
 }
 
-/** Count of enabled features in a group, for the header summary. */
 export function activeCount(groupId: GroupId): number {
   return Object.values(config[groupId]).filter((value) => value === true).length;
 }

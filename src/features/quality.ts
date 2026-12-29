@@ -1,160 +1,113 @@
-/**
- * Auto-select the highest available quality on Douyin's short-video player.
- *
- * Strategy: find the current quality trigger, hover it to open the quality
- * menu, then click the best available option by priority.
- */
-
+import { watch, type ShallowRef } from 'vue';
 import { config } from '@/config/store';
+import { reportIssue } from '@/core/diagnostics';
+import { delay, pageVisible } from '@/core/lifecycle';
+import { isCurrentPlayer, type ActivePlayer } from '@/core/player';
+import { bestQualityOption, findQualityTrigger, qualityRank } from '@/core/qualitySelectors';
 
-const QUALITIES = ['超清 4K', '超清 2K', '高清 1080P'];
-const QUALITY_KEYWORDS = ['智能', '标清', '高清', '超清', '4K', '1080P', '720P'];
-const CHECK_MS = 800;
+const ISSUE = 'video.autoHD';
+const RETRY_DELAYS = [0, 300, 600, 1200, 2400, 4000];
 const MENU_DELAY_MS = 300;
-const MAX_ATTEMPTS_PER_VIDEO = 10;
+const VERIFY_DELAY_MS = 500;
 
-let timer: number | undefined;
-let lastVideoSrc = '';
-let checked = false;
-let attempts = 0;
-let selecting = false;
-
-function isFeedHost(): boolean {
-  return location.hostname === 'www.douyin.com' || location.hostname === 'douyin.com';
+function pointer(node: HTMLElement, type: string): void {
+  const EventClass = typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+  const options: PointerEventInit = {
+    bubbles: true,
+    cancelable: true,
+    view: window,
+    pointerId: 1,
+    width: 1,
+    height: 1,
+    isPrimary: true,
+    pointerType: 'mouse',
+  };
+  node.dispatchEvent(new EventClass(type, options));
 }
 
-function enabled(): boolean {
-  return config.enabled && config.video.autoHD === true;
+/** One cancellable run per active video, including late-loading controls. */
+async function selectQuality(active: ActivePlayer, signal: AbortSignal): Promise<void> {
+  const { root } = active;
+  const current = () => !signal.aborted && isCurrentPlayer(active);
+  let failure = '';
+  let requested = 0;
+
+  for (const wait of RETRY_DELAYS) {
+    if (wait && !(await delay(wait, signal))) return;
+    if (!current()) return;
+
+    const trigger = findQualityTrigger(root);
+    if (!trigger) {
+      failure = '未找到视频画质按钮';
+      continue;
+    }
+    const before = qualityRank(trigger) ?? 0;
+    if (before === Infinity || (requested && before >= requested)) return;
+
+    const closeMenu = () => {
+      if (!root.contains(trigger) || !isCurrentPlayer(active)) return;
+      pointer(trigger, 'pointerout');
+      pointer(trigger, 'pointerleave');
+      pointer(root.querySelector<HTMLElement>('.xgplayer-container') ?? root, 'pointermove');
+    };
+    signal.addEventListener('abort', closeMenu, { once: true });
+    try {
+      pointer(trigger, 'pointerover');
+      if (signal.aborted) return;
+      pointer(trigger, 'pointerenter');
+      // Give slower menus more time to mount on later attempts.
+      if (!(await delay(Math.min(MENU_DELAY_MS + wait, 1200), signal)) || !current()) return;
+      if (!root.contains(trigger)) {
+        failure = '视频画质按钮已变更';
+        continue;
+      }
+
+      const best = bestQualityOption(root, trigger);
+      if (!best) {
+        if (before >= 2160) return;
+        failure = '未找到可用的视频画质选项';
+        continue;
+      }
+      if (best.rank <= (qualityRank(trigger) ?? before)) return;
+
+      requested = best.rank;
+      for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup']) {
+        if (signal.aborted || !best.node.isConnected) break;
+        pointer(best.node, type);
+      }
+      if (!current()) return;
+      if (root.contains(trigger) && best.node.isConnected && qualityRank(best.node) === requested) {
+        best.node.click();
+      }
+    } finally {
+      signal.removeEventListener('abort', closeMenu);
+      if (!signal.aborted) closeMenu();
+    }
+
+    // A dispatched click alone does not mean the player accepted the change.
+    if (!(await delay(VERIFY_DELAY_MS, signal)) || !current()) return;
+    const updated = findQualityTrigger(root);
+    if (updated && (qualityRank(updated) ?? 0) >= requested) return;
+    failure = '未能确认视频画质切换';
+  }
+
+  if (current()) reportIssue(ISSUE, failure);
 }
 
-function triggerPointerEvent(element: Element | null, eventType: string): void {
-  if (!element) return;
-  element.dispatchEvent(
-    new PointerEvent(eventType, {
-      bubbles: true,
-      cancelable: true,
-      view: window,
-      pointerId: 1,
-      width: 1,
-      height: 1,
-      isPrimary: true,
-      pointerType: 'mouse',
-    }),
+export function startQualityEngine(player: Readonly<ShallowRef<ActivePlayer | null>>): () => void {
+  return watch(
+    () => config.enabled && config.video.autoHD && pageVisible.value ? player.value : null,
+    (active, _, onCleanup) => {
+      if (!active?.video) return;
+      const controller = new AbortController();
+      onCleanup(() => {
+        controller.abort();
+        reportIssue(ISSUE, null);
+      });
+      void selectQuality(active, controller.signal).catch(() => {
+        if (!controller.signal.aborted) reportIssue(ISSUE, '视频画质设置失败');
+      });
+    },
+    { immediate: true, flush: 'sync' },
   );
-}
-
-function findResolutionButton(): HTMLElement | null {
-  for (const tag of ['span', 'div']) {
-    const els = document.getElementsByTagName(tag);
-    for (let i = els.length - 1; i >= 0; i--) {
-      const el = els[i] as HTMLElement;
-      const text = el.innerText?.trim();
-      if (!text) continue;
-      if (!QUALITY_KEYWORDS.some((keyword) => text.includes(keyword))) continue;
-      if (el.clientHeight > 10 && el.clientHeight < 50 && el.clientWidth < 150) {
-        return el;
-      }
-    }
-  }
-  return null;
-}
-
-function clickQualityOption(option: HTMLElement, trigger: HTMLElement): void {
-  triggerPointerEvent(option, 'pointerdown');
-  triggerPointerEvent(option, 'mousedown');
-  triggerPointerEvent(option, 'pointerup');
-  triggerPointerEvent(option, 'mouseup');
-  option.click();
-
-  triggerPointerEvent(trigger, 'pointerout');
-  triggerPointerEvent(trigger, 'pointerleave');
-  triggerPointerEvent(document.querySelector('.xgplayer-container') || document.body, 'pointermove');
-}
-
-function findQualityOption(label: string, trigger: HTMLElement): HTMLElement | null {
-  for (const node of document.querySelectorAll<HTMLElement>('div, span, p')) {
-    if (node === trigger) continue;
-    if (node.innerText?.trim() === label) return node;
-  }
-  return null;
-}
-
-function syncVideoState(): HTMLVideoElement | null {
-  const video = document.querySelector<HTMLVideoElement>('video');
-  const src = video?.currentSrc || video?.src || '';
-  if (src && src !== lastVideoSrc) {
-    lastVideoSrc = src;
-    checked = false;
-    attempts = 0;
-  }
-  return video;
-}
-
-function markChecked(): void {
-  checked = true;
-  selecting = false;
-}
-
-function checkVideoQuality(): void {
-  if (!enabled()) {
-    checked = false;
-    selecting = false;
-    return;
-  }
-  if (checked || selecting) return;
-
-  const video = syncVideoState();
-  if (!video) return;
-  if (attempts >= MAX_ATTEMPTS_PER_VIDEO) {
-    checked = true;
-    return;
-  }
-
-  const trigger = findResolutionButton();
-  if (!trigger) return;
-
-  const currentText = trigger.innerText || '';
-  if (currentText.includes('4K')) {
-    checked = true;
-    return;
-  }
-
-  attempts += 1;
-  selecting = true;
-  triggerPointerEvent(trigger, 'pointerover');
-  triggerPointerEvent(trigger, 'pointerenter');
-
-  window.setTimeout(() => {
-    let foundTarget = false;
-
-    for (const quality of QUALITIES) {
-      if (currentText.includes(quality)) {
-        foundTarget = true;
-        break;
-      }
-
-      const option = findQualityOption(quality, trigger);
-      if (!option) continue;
-
-      clickQualityOption(option, trigger);
-      foundTarget = true;
-      break;
-    }
-
-    if (foundTarget || !currentText.includes('智能')) {
-      markChecked();
-      triggerPointerEvent(trigger, 'pointerleave');
-      return;
-    }
-
-    selecting = false;
-  }, MENU_DELAY_MS);
-}
-
-export function startQualityEngine(): void {
-  if (timer !== undefined) return;
-  if (!isFeedHost()) return;
-
-  timer = window.setInterval(checkVideoQuality, CHECK_MS);
-  checkVideoQuality();
 }

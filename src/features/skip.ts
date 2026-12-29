@@ -1,320 +1,219 @@
-/**
- * Auto-skip engine for the recommend feed.
- *
- * Detection only considers markers that are fully visible in the left 2/3 of
- * the viewport. This avoids Douyin's virtual-list offscreen/next-item DOM from
- * being mistaken for the currently playing video.
- */
-
+import { watch, type ShallowRef } from 'vue';
 import { config } from '@/config/store';
-import { showToast } from './toast';
+import { reportIssue } from '@/core/diagnostics';
+import { pageVisible } from '@/core/lifecycle';
+import { isCurrentPlayer, isFeedCard, type ActivePlayer } from '@/core/player';
+import { AD_BADGE, AD_MARKER, CART, IGNORE_INPUT, IGNORE_MUTATIONS, LIVE_AVATAR, SIDEBAR } from '@/core/selectors';
+import { dismissToast, showToast } from './toast';
 
-const DEFAULT_DETECT_INTERVAL_MS = 500;
-const MIN_DETECT_INTERVAL_MS = 100;
-const MAX_DETECT_INTERVAL_MS = 5000;
 const COOLDOWN_MS = 1000;
-const AD_LABEL_MAX_WIDTH = 120;
-const AD_LABEL_MAX_HEIGHT = 48;
-const AD_CTA_MAX_WIDTH = 220;
-const AD_CTA_MAX_HEIGHT = 64;
-const AD_CTA_MAX_TEXT_LENGTH = 24;
-const AD_LABEL_RE = /(^|[·|｜/\\\-【[(（])(?:广告|品牌广告)([·|｜/\\\-】\])）]|$)/;
-const AD_CTA_RE = /推广|赞助|立即(了解|查看|领取|体验|下载|预约|咨询|购买)|去看看|查看详情|了解详情/;
-/**
- * Some ads render the "广告" badge as an SVG glyph instead of text, so the
- * text scan above can't see them. This is the leading vector signature of that
- * glyph's `<path d="…">` — stable across ads (it's the same baked-in artwork).
- */
-const AD_BADGE_PATH_PREFIX = 'M9.492 2.004';
+const CONFIRM_MS = 2500;
+const AD_LABEL = /(^|[·|｜/\\\-【[(（])(?:广告|品牌广告)([·|｜/\\\-】\])）]|$)/;
+const AD_CTA = /立即(了解|查看|领取|体验|下载|预约|咨询|购买)|去看看|查看详情|了解详情/;
 
-let isSkipping = false;
-let timer: number | undefined;
-let skipUpUntil = 0;
+function visibleMarker(el: Element, maxWidth = Infinity, maxHeight = Infinity): boolean {
+  if (el.closest(SIDEBAR + ', [aria-hidden="true"], [hidden]')) return false;
+  const rect = el.getBoundingClientRect();
+  const style = getComputedStyle(el);
+  return rect.top >= 0 && rect.bottom <= window.innerHeight &&
+    rect.left >= 0 && rect.left < window.innerWidth * 0.66 &&
+    rect.width > 10 && rect.width < maxWidth && rect.height > 10 && rect.height < maxHeight &&
+    style.visibility !== 'hidden' && style.opacity !== '0';
+}
 
-function detectInterval(): number {
-  const value = config.video.detectInterval;
-  if (typeof value !== 'number' || !Number.isFinite(value)) {
-    return DEFAULT_DETECT_INTERVAL_MS;
+/** Only inspect the current slide. Read geometry after a cheap marker/text match. */
+function skipReason(root: HTMLElement): string | null {
+  const { skipAd, skipShop, skipLive } = config.video;
+  if (skipAd) {
+    for (const node of root.querySelectorAll(`${AD_BADGE}, ${AD_MARKER}`)) {
+      if (visibleMarker(node.closest('svg') ?? node)) return '广告';
+    }
   }
-  return Math.min(Math.max(value, MIN_DETECT_INTERVAL_MS), MAX_DETECT_INTERVAL_MS);
+  if (skipShop) {
+    for (const cart of root.querySelectorAll(CART)) {
+      if (visibleMarker(cart)) return '购物车';
+    }
+  }
+  let hasSponsor = false;
+  let hasAction = false;
+  for (const node of root.querySelectorAll('button, a, div, span, [aria-label]')) {
+    // Ignore large containers rather than repeatedly reading their subtree text.
+    const raw = node.childElementCount ? node.getAttribute('aria-label') :
+      node.textContent || node.getAttribute('aria-label') || node.getAttribute('title');
+    if (!raw || raw.length > 64) continue;
+    const text = raw.replace(/[\s\u200b-\u200f\ufeff]+/g, '');
+    if (skipAd && text.length <= 24) {
+      if (AD_LABEL.test(text) && visibleMarker(node, 120, 48)) return '广告';
+      if (/^(推广|赞助|品牌推广)$/.test(text) && visibleMarker(node, 120, 48)) hasSponsor = true;
+      if (AD_CTA.test(text) && visibleMarker(node, 220, 64)) hasAction = true;
+      if (hasSponsor && hasAction) return '广告';
+    }
+    if (skipShop && text.includes('购物') && visibleMarker(node, 350, 100)) {
+      const context = node.parentElement?.textContent ?? text;
+      if (context.length <= 120 && /销量|评价|同款|抢购|已售/.test(context)) return '购物链接';
+    }
+    if (skipLive && text === '直播中' && !node.closest(LIVE_AVATAR) &&
+        visibleMarker(node, 180, 80)) return '直播';
+  }
+  return null;
 }
 
-function isFeedHost(): boolean {
-  return location.hostname === 'www.douyin.com' || location.hostname === 'douyin.com';
+function busy(): boolean {
+  const focus = document.activeElement;
+  if (focus?.closest(IGNORE_INPUT) || document.querySelector('#fd-root-box .panel')) return true;
+  for (const panel of document.querySelectorAll(SIDEBAR)) {
+    const rect = panel.getBoundingClientRect();
+    if (!rect.width || !rect.height || rect.right <= 0 || rect.left >= window.innerWidth ||
+        rect.bottom <= 0 || rect.top >= window.innerHeight) continue;
+    const style = getComputedStyle(panel);
+    if (style.visibility !== 'hidden' && style.opacity !== '0') return true;
+  }
+  return false;
 }
 
-// Keep the direction through the next scan, but don't send a later autoplay
-// back to the previous video after the user has stopped scrolling.
-function rememberDirection(up: boolean): void {
-  skipUpUntil = up ? performance.now() + MAX_DETECT_INTERVAL_MS + COOLDOWN_MS : 0;
-}
-
-function isFeedInput(event: Event): boolean {
-  if (!event.isTrusted || !config.enabled) return false;
-  const target = event.target;
-  if (!(target instanceof Element)) return true;
-  if (target instanceof HTMLElement && target.isContentEditable) return false;
-  return !target.closest('#fd-root-box, input, textarea, select') && !isInSidebar(target);
-}
-
-function trackFeedDirection(): void {
-  const options = { capture: true, passive: true };
-  window.addEventListener('wheel', (event) => {
-    if (event.ctrlKey || Math.abs(event.deltaY) <= Math.abs(event.deltaX)) return;
-    if (isFeedInput(event)) rememberDirection(event.deltaY < 0);
-  }, options);
-
-  window.addEventListener('keydown', (event) => {
-    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
-    if (event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
-    if (isFeedInput(event)) rememberDirection(event.key === 'ArrowUp');
-  }, options);
-
+function trackDirection(signal: AbortSignal) {
+  let upUntil = 0;
   let start: Touch | undefined;
-  window.addEventListener('touchstart', (event) => {
-    start = event.touches.length === 1 && isFeedInput(event) ? event.touches[0] : undefined;
+  const options = { capture: true, passive: true, signal };
+  const remember = (up: boolean) => {
+    // Cover the slowest configurable scan and brief gaps between cards.
+    upUntil = up ? performance.now() + 6000 : 0;
+  };
+  const fromFeed = (e: Event) => e.isTrusted &&
+    (!(e.target instanceof Element) || !e.target.closest('#fd-root-box, ' + IGNORE_INPUT));
+
+  window.addEventListener('wheel', (e) => {
+    if (e.ctrlKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    if (fromFeed(e)) remember(e.deltaY < 0);
   }, options);
-  window.addEventListener('touchcancel', () => {
-    start = undefined;
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    if (e.isComposing || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (fromFeed(e)) remember(e.key === 'ArrowUp');
   }, options);
-  window.addEventListener('touchend', (event) => {
-    const end = event.changedTouches[0];
+  window.addEventListener('touchstart', (e) => {
+    start = e.touches.length === 1 && fromFeed(e) ? e.touches[0] : undefined;
+  }, options);
+  window.addEventListener('touchcancel', () => { start = undefined; }, options);
+  window.addEventListener('touchend', (e) => {
+    const end = e.changedTouches[0];
     if (!start || !end || end.identifier !== start.identifier) return;
     const dx = end.clientX - start.clientX;
     const dy = end.clientY - start.clientY;
     start = undefined;
-    // Pulling the video down reveals the previous item.
-    if (Math.abs(dy) > Math.max(24, Math.abs(dx))) rememberDirection(dy > 0);
+    if (Math.abs(dy) > Math.max(24, Math.abs(dx))) remember(dy > 0);
   }, options);
+
+  return () => {
+    const up = performance.now() < upUntil;
+    remember(up);
+    const key = up ? 'ArrowUp' : 'ArrowDown';
+    const keyCode = up ? 38 : 40;
+    const focus = document.activeElement;
+    const target = focus && !focus.closest('#fd-root-box') ? focus : document.body;
+    target.dispatchEvent(new KeyboardEvent('keydown', {
+      key, code: key, keyCode, which: keyCode, bubbles: true, cancelable: true,
+    }));
+  };
 }
 
-function simulateFeedNavigation(): void {
-  const up = performance.now() < skipUpUntil;
-  const key = up ? 'ArrowUp' : 'ArrowDown';
-  const keyCode = up ? 38 : 40;
-  // Consecutive skippable items should keep moving in the same direction.
-  rememberDirection(up);
-  const target = document.activeElement instanceof HTMLElement
-    ? document.activeElement
-    : document.body || document.documentElement || document;
+function watchFeed(player: Readonly<ShallowRef<ActivePlayer | null>>): () => void {
+  const controller = new AbortController();
+  const navigate = trackDirection(controller.signal);
+  let pending: { item: ActivePlayer; reason: string; deadline: number } | null = null;
+  let confirmation: number | undefined;
+  let nextAllowed = 0;
 
-  target.dispatchEvent(
-    new KeyboardEvent('keydown', {
-      key,
-      code: key,
-      keyCode,
-      which: keyCode,
-      bubbles: true,
-      cancelable: true,
-    }),
-  );
-}
-
-function normalizeText(text: string): string {
-  return text.replace(/[\s\u200b-\u200f\ufeff]+/g, '');
-}
-
-function elementText(el: HTMLElement): string {
-  return (
-    el.innerText ||
-    el.textContent ||
-    el.getAttribute('aria-label') ||
-    el.getAttribute('title') ||
-    ''
-  ).trim();
-}
-
-function isCompact(el: HTMLElement, maxWidth: number, maxHeight: number): boolean {
-  return el.offsetWidth < maxWidth && el.offsetHeight < maxHeight;
-}
-
-function executeSkip(): void {
-  if (isSkipping) return;
-
-  isSkipping = true;
-  simulateFeedNavigation();
-  window.setTimeout(() => {
-    isSkipping = false;
-  }, COOLDOWN_MS);
-}
-
-/**
- * The strict `top >= 0 && bottom <= viewport` check is deliberate: Douyin keeps
- * next/previous videos mounted in a virtual list, so partial intersection is
- * not enough to mean "current video".
- */
-function rectInViewport(el: Element): boolean {
-  const rect = el.getBoundingClientRect();
-  const windowHeight = window.innerHeight || document.documentElement.clientHeight;
-  const windowWidth = window.innerWidth || document.documentElement.clientWidth;
-  return (
-    rect.top >= 0 &&
-    rect.bottom <= windowHeight &&
-    rect.left < windowWidth * 0.66 &&
-    rect.width > 10 &&
-    rect.height > 10
-  );
-}
-
-function isElementInViewport(el: Element | null): boolean {
-  // Guard to HTMLElement so callers passing text/comment nodes are filtered;
-  // SVG-element callers use rectInViewport directly.
-  if (!(el instanceof HTMLElement)) return false;
-  return rectInViewport(el);
-}
-
-function isInSidebar(el: Element): boolean {
-  return !!(
-    el.closest('[class*="drawer"]') ||
-    el.closest('[class*="sideslip"]') ||
-    el.closest('[class*="UserPanel"]')
-  );
-}
-
-function checkAdBadge(): boolean {
-  for (const path of document.querySelectorAll<SVGPathElement>(
-    `path[d^="${AD_BADGE_PATH_PREFIX}"]`,
-  )) {
-    const svg = path.closest('svg');
-    if (!svg || !rectInViewport(svg) || isInSidebar(svg)) continue;
-
-    showToast('发现广告，已跳过');
-    executeSkip();
-    return true;
-  }
-
-  return false;
-}
-
-function checkAd(): boolean {
-  if (!config.video.skipAd) return false;
-
-  if (checkAdBadge()) return true;
-
-  for (const el of document.querySelectorAll<HTMLElement>('button, a, div, span')) {
-    if (!isElementInViewport(el) || isInSidebar(el)) continue;
-
-    const text = elementText(el);
-    if (!text) continue;
-
-    const cleanText = normalizeText(text);
-    if (
-      cleanText.length <= AD_CTA_MAX_TEXT_LENGTH &&
-      AD_LABEL_RE.test(cleanText) &&
-      isCompact(el, AD_LABEL_MAX_WIDTH, AD_LABEL_MAX_HEIGHT)
-    ) {
-      showToast('发现广告，已跳过');
-      executeSkip();
-      return true;
+  const stop = watch(player, (item, _, onCleanup) => {
+    if (!item) return;
+    if (!isFeedCard(item.root)) {
+      window.clearTimeout(confirmation);
+      pending = null;
+      reportIssue('video.skip', null);
+      return;
+    }
+    if (pending) {
+      const previous = pending.item;
+      if (previous.key && item.key ? previous.key === item.key : previous.root === item.root) return;
+      window.clearTimeout(confirmation);
+      if (performance.now() < pending.deadline && config.video.showSkipToast) {
+        showToast(`发现${pending.reason}，已跳过`);
+      }
+      pending = null;
+      reportIssue('video.skip', null);
     }
 
-    if (
-      AD_CTA_RE.test(cleanText) &&
-      cleanText.length < AD_CTA_MAX_TEXT_LENGTH &&
-      isCompact(el, AD_CTA_MAX_WIDTH, AD_CTA_MAX_HEIGHT)
-    ) {
-      showToast('发现广告，已跳过');
-      executeSkip();
-      return true;
+    const { root } = item;
+    let timer: number | undefined;
+    const observer = new MutationObserver((records) => {
+      if (timer !== undefined || pending) return;
+      // Player clocks and the comments drawer change constantly.
+      if (records.some(({ target }) => {
+        const el = target instanceof Element ? target : target.parentElement;
+        return !el?.closest(IGNORE_MUTATIONS);
+      })) schedule();
+    });
+    function schedule() {
+      if (timer !== undefined || pending) return;
+      timer = window.setTimeout(scan, Math.max(config.video.detectInterval, nextAllowed - performance.now()));
     }
-  }
-
-  return false;
-}
-
-function checkShop(): boolean {
-  if (!config.video.skipShop) return false;
-
-  const cart = document.querySelector('[data-e2e="video-cart-entry"]');
-  if (cart && isElementInViewport(cart)) {
-    showToast('发现购物车，已跳过');
-    executeSkip();
-    return true;
-  }
-
-  const matches = document.evaluate(
-    "//*[contains(text(), '购物')]",
-    document,
-    null,
-    XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
-    null,
-  );
-
-  for (let i = 0; i < matches.snapshotLength; i++) {
-    const el = matches.snapshotItem(i) as HTMLElement | null;
-    if (!el || !isElementInViewport(el) || el.offsetParent === null) continue;
-
-    const text = el.innerText.trim();
-    const parentText = el.parentElement?.innerText.trim() ?? '';
-    if (text.includes('车') || parentText.includes('车')) continue;
-
-    const combinedText = `${text} ${parentText}`;
-    const looksLikeProduct =
-      combinedText.includes('|') ||
-      combinedText.includes('销量') ||
-      combinedText.includes('评价') ||
-      combinedText.includes('同款') ||
-      combinedText.includes('推荐') ||
-      combinedText.includes('抢购');
-
-    if (looksLikeProduct && el.offsetWidth < 350 && el.offsetHeight < 100) {
-      showToast('发现购物链接，已跳过');
-      executeSkip();
-      return true;
+    function scan() {
+      timer = undefined;
+      if (!item || pending || !root.isConnected || !isFeedCard(root)) return;
+      const reason = skipReason(root);
+      if (!reason || busy() || !isCurrentPlayer(item)) return;
+      pending = { item, reason, deadline: performance.now() + CONFIRM_MS };
+      nextAllowed = performance.now() + COOLDOWN_MS;
+      confirmation = window.setTimeout(() => {
+        if (pending?.item !== item) return;
+        if (isCurrentPlayer(item)) {
+          reportIssue('video.skip', '未能切换视频，已暂停重试当前内容。');
+        } else {
+          pending = null;
+        }
+      }, CONFIRM_MS);
+      observer.disconnect();
+      window.clearInterval(fallback);
+      navigate();
     }
-  }
 
-  return false;
+    observer.observe(root, {
+      childList: true, subtree: true, characterData: true, attributes: true,
+      attributeFilter: ['aria-label', 'data-e2e', 'd'],
+    });
+    schedule();
+    // Recheck a previously hidden marker or a closed drawer, without a hot loop.
+    const fallback = window.setInterval(schedule, 4000);
+    onCleanup(() => {
+      window.clearTimeout(timer);
+      window.clearInterval(fallback);
+      observer.disconnect();
+    });
+  }, { immediate: true, flush: 'sync' });
+
+  return () => {
+    stop();
+    controller.abort();
+    window.clearTimeout(confirmation);
+    reportIssue('video.skip', null);
+    dismissToast();
+  };
 }
 
-function checkLive(): boolean {
-  if (!config.video.skipLive) return false;
-
-  const matches = document.evaluate(
-    "//*[text()='直播中']",
-    document,
-    null,
-    XPathResult.ORDERED_NODE_SNAPSHOT_TYPE,
-    null,
+export function startSkipEngine(player: Readonly<ShallowRef<ActivePlayer | null>>): () => void {
+  const stop = watch(
+    [() => config.enabled, pageVisible, () => config.video.skipAd, () => config.video.skipShop,
+      () => config.video.skipLive, () => config.video.detectInterval],
+    ([enabled, visible, ads, shop, live], _, onCleanup) => {
+      if (enabled && visible && (ads || shop || live)) onCleanup(watchFeed(player));
+    },
+    { immediate: true, flush: 'sync' },
   );
-
-  for (let i = 0; i < matches.snapshotLength; i++) {
-    const el = matches.snapshotItem(i) as HTMLElement | null;
-    if (!el || !isElementInViewport(el) || el.offsetParent === null) continue;
-
-    showToast('发现直播，已跳过');
-    executeSkip();
-    return true;
-  }
-
-  return false;
-}
-
-function scan(): void {
-  if (isSkipping || !config.enabled) return;
-
-  if (checkAd()) return;
-  if (checkShop()) return;
-  checkLive();
-}
-
-function runLoop(): void {
-  scan();
-  timer = window.setTimeout(runLoop, detectInterval());
-}
-
-function startLoop(): void {
-  if (timer !== undefined) return;
-  trackFeedDirection();
-  runLoop();
-}
-
-export function startSkipEngine(): void {
-  if (!isFeedHost()) return;
-  if (document.body) {
-    startLoop();
-    return;
-  }
-
-  window.addEventListener('DOMContentLoaded', startLoop, { once: true });
+  const stopToast = watch(() => config.video.showSkipToast, (show) => {
+    if (!show) dismissToast();
+  });
+  return () => {
+    stopToast();
+    stop();
+  };
 }

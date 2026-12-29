@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vue-tsc -b && vite build",
+    "check": "vue-tsc -b && node --test tests/*.test.mjs",
+    "build": "vite build",
+    "check:dist": "node --check dist/fuck-douyin.user.js && node --test tests/artifacts/*.test.mjs",
     "preview": "vite preview"
   },
   "dependencies": {

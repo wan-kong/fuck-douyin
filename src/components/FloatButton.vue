@@ -1,15 +1,25 @@
 <script setup lang="ts">
+import { useTemplateRef } from 'vue';
+
 defineProps<{ open: boolean; dragging?: boolean }>();
-defineEmits<{ toggle: [] }>();
+defineEmits<{ toggle: [MouseEvent] }>();
+const button = useTemplateRef('button');
+defineExpose({ focus: () => button.value?.focus({ preventScroll: true }) });
 </script>
 
 <template>
   <button
+    ref="button"
     type="button"
     class="fab"
     :class="{ open, dragging }"
+    aria-haspopup="dialog"
+    :aria-expanded="open"
+    :aria-controls="open ? 'fd-settings' : undefined"
     :aria-label="open ? '关闭设置' : '打开抖音净化设置（可拖动）'"
-    @click="$emit('toggle')"
+    @click.stop="$emit('toggle', $event)"
+    @keydown.enter.stop
+    @keydown.space.stop
   >
     <span class="mark">净</span>
   </button>
@@ -26,11 +36,18 @@ defineEmits<{ toggle: [] }>();
   color: rgba(255, 255, 255, 0.72);
   cursor: grab;
   touch-action: none;
+  user-select: none;
   background: rgba(48, 48, 48, 0.34);
   border: 1px solid rgba(255, 255, 255, 0.1);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
   transition: transform 0.2s var(--fd-ease), border-radius 0.2s var(--fd-ease),
     color 0.2s, background-color 0.2s, border-color 0.2s, box-shadow 0.2s;
+}
+.fab:not(.open, .dragging, :hover, :active, :focus-visible) {
+  animation: fade-idle 0.4s ease 3s forwards;
+}
+@keyframes fade-idle {
+  to { opacity: 0.38; }
 }
 .fab:hover {
   color: rgba(255, 255, 255, 0.9);

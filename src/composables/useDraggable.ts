@@ -1,112 +1,122 @@
-/**
- * Drag behaviour for the floating launcher.
- *
- * - The button can be dragged anywhere; its position is clamped to the viewport
- *   and persisted, so it stays where the user dropped it across reloads.
- * - A small movement threshold distinguishes a drag from a tap, so dragging the
- *   button never accidentally opens/closes the panel (`wasDragged`).
- * - `placement` reports which corner the panel should open toward, derived from
- *   the button's quadrant, so the panel always expands into the screen.
- */
-
 import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
 import { loadValue, saveValue } from '@/config/storage';
 
 const KEY = 'fd_fab_pos';
-const SIZE = 40; // launcher button size, keep in sync with FloatButton.vue
-const MARGIN = 16; // minimum gap from any viewport edge
-const DEFAULT_GAP = 22; // initial inset from bottom-right
-const DRAG_THRESHOLD = 4; // px of movement before a press counts as a drag
+const SIZE = 40;
+const MARGIN = 16;
+const DEFAULT_GAP = 22;
+const DRAG_THRESHOLD = 4;
+const PANEL_MARGIN = 12;
+const PANEL_GAP = 10;
+const PANEL_WIDTH = 304;
+const PANEL_HEIGHT = 468;
 
 interface Pos {
   x: number;
   y: number;
 }
 
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(Math.max(value, min), max);
+}
+
+/** The launcher may be anywhere, including in the middle of a short window. */
+export function panelPlacement(pos: Pos, width: number, height: number) {
+  const up = pos.y + SIZE / 2 > height / 2;
+  const right = pos.x + SIZE / 2 > width / 2;
+  const available = (up ? pos.y : height - pos.y - SIZE) - PANEL_GAP - PANEL_MARGIN;
+  const panelWidth = Math.max(0, Math.min(PANEL_WIDTH, width - 2 * PANEL_MARGIN));
+  // When neither side fits the controls, allow the panel to cover the launcher.
+  const panelHeight = Math.max(0, Math.min(PANEL_HEIGHT,
+    available >= 260 ? available : height - 2 * PANEL_MARGIN));
+  const left = clamp(right ? pos.x + SIZE - panelWidth : pos.x,
+    PANEL_MARGIN, width - PANEL_MARGIN - panelWidth);
+  const top = clamp(up ? pos.y - PANEL_GAP - panelHeight : pos.y + SIZE + PANEL_GAP,
+    PANEL_MARGIN, height - PANEL_MARGIN - panelHeight);
+
+  return {
+    vertical: up ? 'up' : 'down',
+    style: {
+      left: `${left - pos.x}px`,
+      top: `${top - pos.y}px`,
+      width: `${panelWidth}px`,
+      height: `${panelHeight}px`,
+      transformOrigin: `${pos.x - left + SIZE / 2}px ${up ? 'bottom' : 'top'}`,
+    },
+  };
+}
+
 export function useDraggable() {
   const pos = reactive<Pos>({ x: 0, y: 0 });
-  const vw = ref(1280);
-  const vh = ref(720);
+  const viewport = reactive({ width: 0, height: 0 });
+  let pointer: number | null = null;
   const dragging = ref(false);
   const ready = ref(false);
-
   let origin = { px: 0, py: 0, x: 0, y: 0 };
   let moved = false;
 
-  function clamp() {
-    const maxX = Math.max(MARGIN, vw.value - SIZE - MARGIN);
-    const maxY = Math.max(MARGIN, vh.value - SIZE - MARGIN);
-    pos.x = Math.min(Math.max(MARGIN, pos.x), maxX);
-    pos.y = Math.min(Math.max(MARGIN, pos.y), maxY);
+  function constrain() {
+    const xMargin = Math.max(0, Math.min(MARGIN, (viewport.width - SIZE) / 2));
+    const yMargin = Math.max(0, Math.min(MARGIN, (viewport.height - SIZE) / 2));
+    pos.x = clamp(pos.x, xMargin, viewport.width - SIZE - xMargin);
+    pos.y = clamp(pos.y, yMargin, viewport.height - SIZE - yMargin);
   }
 
   function syncViewport() {
-    vw.value = window.innerWidth;
-    vh.value = window.innerHeight;
-    clamp();
+    viewport.width = document.documentElement.clientWidth || window.innerWidth;
+    viewport.height = document.documentElement.clientHeight || window.innerHeight;
+    constrain();
   }
 
   function onMove(e: PointerEvent) {
+    if (pointer !== e.pointerId) return;
     const dx = e.clientX - origin.px;
     const dy = e.clientY - origin.py;
-    if (Math.abs(dx) > DRAG_THRESHOLD || Math.abs(dy) > DRAG_THRESHOLD) moved = true;
+    if (!moved && Math.max(Math.abs(dx), Math.abs(dy)) <= DRAG_THRESHOLD) return;
+    moved = true;
+    dragging.value = true;
     pos.x = origin.x + dx;
     pos.y = origin.y + dy;
-    clamp();
+    constrain();
   }
 
-  function onUp() {
+  function onUp(e: PointerEvent) {
+    if (pointer !== e.pointerId) return;
+    pointer = null;
     dragging.value = false;
-    window.removeEventListener('pointermove', onMove);
-    window.removeEventListener('pointerup', onUp);
-    window.removeEventListener('pointercancel', onUp);
     if (moved) saveValue(KEY, { x: pos.x, y: pos.y });
   }
 
-  /** Attach to the launcher's pointerdown. */
   function onPointerDown(e: PointerEvent) {
-    if (e.button !== 0) return; // left button / touch only
-    dragging.value = true;
+    if (e.button !== 0 || pointer !== null) return;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    pointer = e.pointerId;
     moved = false;
     origin = { px: e.clientX, py: e.clientY, x: pos.x, y: pos.y };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-    window.addEventListener('pointercancel', onUp);
   }
 
-  /** True if the just-finished interaction was a drag, not a tap. */
   function wasDragged() {
     return moved;
   }
 
-  /** Which corner the panel should anchor/expand from. */
-  const placement = computed(() => ({
-    vertical: pos.y + SIZE / 2 > vh.value / 2 ? 'up' : 'down',
-    horizontal: pos.x + SIZE / 2 > vw.value / 2 ? 'right' : 'left',
-  }));
+  const placement = computed(() => panelPlacement(pos, viewport.width, viewport.height));
 
   onMounted(() => {
-    vw.value = window.innerWidth;
-    vh.value = window.innerHeight;
+    syncViewport();
     const saved = loadValue<Pos | null>(KEY, null);
-    if (saved && typeof saved.x === 'number' && typeof saved.y === 'number') {
+    if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
       pos.x = saved.x;
       pos.y = saved.y;
     } else {
-      pos.x = vw.value - SIZE - DEFAULT_GAP;
-      pos.y = vh.value - SIZE - DEFAULT_GAP;
+      pos.x = viewport.width - SIZE - DEFAULT_GAP;
+      pos.y = viewport.height - SIZE - DEFAULT_GAP;
     }
-    clamp();
+    constrain();
     ready.value = true;
     window.addEventListener('resize', syncViewport);
   });
 
-  onBeforeUnmount(() => {
-    window.removeEventListener('resize', syncViewport);
-    window.removeEventListener('pointermove', onMove);
-    window.removeEventListener('pointerup', onUp);
-    window.removeEventListener('pointercancel', onUp);
-  });
+  onBeforeUnmount(() => window.removeEventListener('resize', syncViewport));
 
-  return { pos, dragging, ready, placement, onPointerDown, wasDragged };
+  return { pos, dragging, ready, placement, onPointerDown, onMove, onUp, wasDragged };
 }

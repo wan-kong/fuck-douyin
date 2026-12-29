@@ -1,42 +1,31 @@
 <script setup lang="ts">
 import FdSwitch from './FdSwitch.vue';
 import FdIcon from './FdIcon.vue';
-import type { ConfigItem, ConfigValue } from '@/config/schema';
+import { normalizeValue, type ConfigItem, type ConfigValue } from '@/config/schema';
 
 const props = defineProps<{ item: ConfigItem; modelValue: ConfigValue; disabled?: boolean }>();
 const emit = defineEmits<{ 'update:modelValue': [ConfigValue] }>();
 
-function itemType() {
-  return props.item.type ?? 'boolean';
-}
-
-function booleanValue(): boolean {
-  return props.modelValue === true;
-}
-
-function clampNumber(value: number): number {
-  const min = props.item.min ?? Number.NEGATIVE_INFINITY;
-  const max = props.item.max ?? Number.POSITIVE_INFINITY;
-  return Math.min(Math.max(value, min), max);
-}
-
 function toggle() {
-  if (props.disabled || itemType() !== 'boolean') return;
+  if (props.disabled || props.item.type === 'number') return;
   emit('update:modelValue', !props.modelValue);
 }
 
 function updateNumber(event: Event) {
   const input = event.target as HTMLInputElement;
-  const value = Number(input.value);
-  if (!Number.isFinite(value)) return;
-  emit('update:modelValue', clampNumber(value));
+  const value = Number.isFinite(input.valueAsNumber)
+    ? normalizeValue(props.item, input.valueAsNumber)
+    : props.modelValue;
+  // Even when the normalized value hasn't changed, revert invalid visible input.
+  input.value = String(value);
+  emit('update:modelValue', value);
 }
 </script>
 
 <template>
   <div
     class="row"
-    :class="{ on: itemType() === 'boolean' && modelValue === true, disabled, numeric: itemType() === 'number' }"
+    :class="{ on: modelValue === true, disabled, numeric: item.type === 'number' }"
     @click="toggle"
   >
     <span class="ico">
@@ -47,8 +36,9 @@ function updateNumber(event: Event) {
       <span class="desc">{{ item.disabledReason ?? item.desc }}</span>
     </span>
     <FdSwitch
-      v-if="itemType() === 'boolean'"
-      :model-value="booleanValue()"
+      v-if="item.type !== 'number'"
+      :model-value="modelValue === true"
+      :aria-label="item.label"
       :disabled="disabled"
       @update:model-value="emit('update:modelValue', $event)"
     />
@@ -56,10 +46,11 @@ function updateNumber(event: Event) {
       <input
         class="num"
         type="number"
+        :aria-label="item.label"
         :value="modelValue"
         :min="item.min"
         :max="item.max"
-        :step="item.step ?? 1"
+        :step="item.step"
         :disabled="disabled"
         @change="updateNumber"
       />

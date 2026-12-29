@@ -50,3 +50,9 @@ export function showToast(text: string): void {
     removeTimer = window.setTimeout(() => node.remove(), 500);
   }, 1500);
 }
+
+export function dismissToast(): void {
+  window.clearTimeout(hideTimer);
+  window.clearTimeout(removeTimer);
+  document.getElementById(TOAST_ID)?.remove();
+}

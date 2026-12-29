@@ -9,41 +9,36 @@
  * the Douyin DOM. Feature logic lives elsewhere and reads `config[group][key]`.
  */
 
-export type GroupId = 'video' | 'live';
-
-export interface ConfigItem {
+interface ItemBase {
   /** Stable key, unique within its group. Persisted, never rename casually. */
   key: string;
-  /** Field type. Boolean rows render a switch; number rows render an input. */
-  type?: 'boolean' | 'number';
   /** Row title shown to the user. */
   label: string;
   /** One-line explanation under the title. */
   desc: string;
-  /** Default on/off state for a fresh install. */
-  default: boolean | number;
   /** remixicon component name, resolved in the panel. */
   icon: string;
-  min?: number;
-  max?: number;
-  step?: number;
-  unit?: string;
   disabled?: boolean;
   disabledReason?: string;
 }
 
-export interface ConfigGroup {
-  id: GroupId;
+export type ConfigItem = ItemBase & (
+  | { type?: 'boolean'; default: boolean }
+  | { type: 'number'; default: number; min: number; max: number; step: number; unit?: string }
+);
+
+interface GroupDefinition {
+  id: string;
   /** Tab label. */
   title: string;
   /** Short tab description, shown in the panel header when active. */
   subtitle: string;
   /** remixicon component name for the tab. */
   icon: string;
-  items: ConfigItem[];
+  items: readonly ConfigItem[];
 }
 
-export const SCHEMA: ConfigGroup[] = [
+export const SCHEMA = [
   {
     id: 'video',
     title: '视频',
@@ -70,6 +65,13 @@ export const SCHEMA: ConfigGroup[] = [
         desc: '沿当前浏览方向跳过购物 / 带货内容',
         default: false,
         icon: 'RiShoppingCart2Line',
+      },
+      {
+        key: 'showSkipToast',
+        label: '显示跳过提示',
+        desc: '自动跳过内容时显示简短提示',
+        default: true,
+        icon: 'RiChat3Line',
       },
       {
         key: 'autoHD',
@@ -214,25 +216,44 @@ export const SCHEMA: ConfigGroup[] = [
       },
     ],
   },
-];
+] as const satisfies readonly GroupDefinition[];
 
-/** Persisted config shape: `{ enabled, video: {...}, live: {...} }`. */
+type Group = (typeof SCHEMA)[number];
+export type GroupId = Group['id'];
+export type ConfigGroup = GroupDefinition & { id: GroupId };
 export type ConfigValue = boolean | number;
-export type GroupConfig = Record<string, ConfigValue>;
-export interface AppConfig {
-  /** Master switch. When off, no feature is applied. */
-  enabled: boolean;
-  video: GroupConfig;
-  live: GroupConfig;
+export type GroupConfig<G extends GroupId> = {
+  [I in Extract<Group, { id: G }>['items'][number] as I['key']]:
+    I extends { type: 'number' } ? number : boolean;
+};
+export type AppConfig = { enabled: boolean } & { [G in GroupId]: GroupConfig<G> };
+
+/** Numeric limits and step apply to both persisted values and manual input. */
+export function normalizeValue(item: ConfigItem, value: unknown): ConfigValue {
+  if (item.disabled) return item.default;
+  if (item.type !== 'number') return typeof value === 'boolean' ? value : item.default;
+  if (typeof value !== 'number' || !Number.isFinite(value)) return item.default;
+  const rounded = item.min + Math.round((value - item.min) / item.step) * item.step;
+  return Math.min(item.max, Math.max(item.min, rounded));
 }
 
-/** Build the default config object from the schema. */
-export function createDefaultConfig(): AppConfig {
-  const config = { enabled: true } as AppConfig;
-  for (const group of SCHEMA) {
-    const groupConfig: GroupConfig = {};
-    for (const item of group.items) groupConfig[item.key] = item.default;
-    config[group.id] = groupConfig;
+function asRecord(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === 'object' ? value as Record<string, unknown> : {};
+}
+
+/** Rebuild only schema-known fields, including defaults for newly added items. */
+export function normalizeConfig(raw: unknown): AppConfig {
+  const stored = asRecord(raw);
+  const config = { enabled: typeof stored.enabled === 'boolean' ? stored.enabled : true } as AppConfig;
+  for (const { id, items } of SCHEMA) {
+    const group = asRecord(stored[id]);
+    const values: Record<string, ConfigValue> = {};
+    for (const item of items) values[item.key] = normalizeValue(item, group[item.key]);
+    Object.assign(config, { [id]: values });
   }
   return config;
+}
+
+export function createDefaultConfig(): AppConfig {
+  return normalizeConfig(null);
 }

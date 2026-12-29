@@ -1,16 +1,23 @@
 <script setup lang="ts">
-import { ref } from 'vue';
+import { ref, useTemplateRef } from 'vue';
 import FloatButton from './components/FloatButton.vue';
 import ConfigPanel from './components/ConfigPanel.vue';
 import { useDraggable } from './composables/useDraggable';
 
 const open = ref(false);
-const { pos, dragging, ready, placement, onPointerDown, wasDragged } = useDraggable();
+const launcher = useTemplateRef('launcher');
+const { pos, dragging, ready, placement, onPointerDown, onMove, onUp, wasDragged } = useDraggable();
 
-// A tap toggles the panel; a drag must not.
-function onTap() {
-  if (wasDragged()) return;
-  open.value = !open.value;
+function closePanel() {
+  open.value = false;
+  launcher.value?.focus();
+}
+
+function onTap(event: MouseEvent) {
+  // Keyboard activation has no pointerdown to reset the last drag.
+  if (event.detail !== 0 && wasDragged()) return;
+  if (open.value) closePanel();
+  else open.value = true;
 }
 </script>
 
@@ -19,17 +26,29 @@ function onTap() {
     <div
       v-show="ready"
       class="dock"
-      :class="[placement.vertical, placement.horizontal, { dragging }]"
+      :class="placement.vertical"
       :style="{ left: pos.x + 'px', top: pos.y + 'px' }"
     >
       <transition name="panel">
-        <ConfigPanel v-if="open" class="panel-slot" @close="open = false" />
+        <ConfigPanel
+          v-if="open"
+          id="fd-settings"
+          class="panel-slot"
+          :style="placement.style"
+          @close="closePanel"
+        />
       </transition>
       <FloatButton
+        ref="launcher"
         class="fab-slot"
         :open="open"
         :dragging="dragging"
         @pointerdown="onPointerDown"
+        @pointermove="onMove"
+        @pointerup="onUp"
+        @pointercancel="onUp"
+        @lostpointercapture="onUp"
+        @keydown.esc="open && closePanel()"
         @toggle="onTap"
       />
     </div>
@@ -50,36 +69,9 @@ function onTap() {
   inset: 0;
 }
 
-/* panel is positioned relative to the launcher anchor and expands toward
-   the screen, depending on which quadrant the button currently sits in */
 .panel-slot {
   position: absolute;
-}
-.dock.up .panel-slot {
-  bottom: calc(100% + 10px);
-}
-.dock.down .panel-slot {
-  top: calc(100% + 10px);
-}
-.dock.right .panel-slot {
-  right: 0;
-}
-.dock.left .panel-slot {
-  left: 0;
-}
-
-/* spring the panel out of the button's nearest corner */
-.dock.up.right .panel-slot {
-  transform-origin: bottom right;
-}
-.dock.up.left .panel-slot {
-  transform-origin: bottom left;
-}
-.dock.down.right .panel-slot {
-  transform-origin: top right;
-}
-.dock.down.left .panel-slot {
-  transform-origin: top left;
+  z-index: 1;
 }
 
 .panel-enter-active {
