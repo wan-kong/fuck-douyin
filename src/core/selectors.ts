@@ -26,7 +26,8 @@ export const ACTION_SELECTORS = {
     'div:has(>[data-e2e="video-avatar"])',
     'div:has(>[data-e2e="feed-follow-icon"])',
     `div:has(>a[href*="//live.douyin.com"] img, >div>a[href*="//live.douyin.com"] img):has(~ :is(${ACTION}), ~ div :is(${ACTION}))`,
-  ],
+  // 评论头像也使用 click_icon 和 live-avatar，所有头像规则都要排除评论区。
+  ].map((selector) => `${selector}:not(.comment-item-avatar, .comment-item-avatar *, [data-e2e="comment-list"] *)`),
   removeLike: [
     '[data-e2e="video-player-digg"]',
     'div[style*="position: relative"]:has(>[data-e2e="video-player-digg"])',
