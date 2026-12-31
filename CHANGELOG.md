@@ -1,6 +1,26 @@
 # Changelog
 
 
+## v0.0.3...v0.0.4
+
+[compare changes](https://github.com/wan-kong/fuck-douyin/compare/v0.0.3...v0.0.4)
+
+### 🚀 新功能
+
+- 支持自定义隐藏顶部栏按钮、分组折叠面板并完善头像隐藏选择器 ([cd82976](https://github.com/wan-kong/fuck-douyin/commit/cd82976))
+
+### 🏡 维护
+
+- Release v0.0.4 ([215b191](https://github.com/wan-kong/fuck-douyin/commit/215b191))
+
+### 🤖 CI
+
+- 接入 changelogen 在发布时自动生成并写入 changelog ([1907f7e](https://github.com/wan-kong/fuck-douyin/commit/1907f7e))
+
+### ❤️ Contributors
+
+- Wankong
+
 ## v0.0.2...v0.0.3
 
 [compare changes](https://github.com/wan-kong/fuck-douyin/compare/v0.0.2...v0.0.3)

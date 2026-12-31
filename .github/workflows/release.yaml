@@ -41,7 +41,7 @@ jobs:
       - name: Verify userscript
         run: pnpm check:dist
 
-      - name: Generate changelog and release notes
+      - name: Generate release notes
         if: startsWith(github.ref, 'refs/tags/')
         run: |
           TAG="${GITHUB_REF_NAME}"
@@ -49,21 +49,7 @@ jobs:
           if [ -z "${PREV_TAG}" ]; then
             PREV_TAG="$(git rev-list --max-parents=0 HEAD | tail -n 1)"
           fi
-
           pnpm exec changelogen --from "${PREV_TAG}" --to "${TAG}" --output release-notes.md
-
-          git fetch origin main
-          git checkout -B release-changelog origin/main
-          if ! grep -qE "^## (.*\.\.\.)?${TAG}($| )" CHANGELOG.md 2>/dev/null; then
-            pnpm exec changelogen --from "${PREV_TAG}" --to "${TAG}" --output CHANGELOG.md
-          fi
-          if [ -n "$(git status --porcelain CHANGELOG.md)" ]; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add CHANGELOG.md
-            git commit -m "docs: update changelog for ${TAG} [skip ci]"
-            git push origin HEAD:main
-          fi
 
       - name: Upload to Release
         if: startsWith(github.ref, 'refs/tags/')
