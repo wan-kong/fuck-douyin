@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.0.4...v0.0.5
+
+[compare changes](https://github.com/wan-kong/fuck-douyin/compare/v0.0.4...v0.0.5)
+
+### 💅 代码重构
+
+- 迁移至 Preact 与 @preact/signals，移除 Vue 及外部 CDN 依赖 ([2820089](https://github.com/wan-kong/fuck-douyin/commit/2820089))
+
+### ❤️ Contributors
+
+- Wankong
+
 ## v0.0.3...v0.0.4
 
 [compare changes](https://github.com/wan-kong/fuck-douyin/compare/v0.0.3...v0.0.4)
