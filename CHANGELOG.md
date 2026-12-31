@@ -1,6 +1,18 @@
 # Changelog
 
 
+## v0.0.5...v0.0.6
+
+[compare changes](https://github.com/wan-kong/fuck-douyin/compare/v0.0.5...v0.0.6)
+
+### 🩹 问题修复
+
+- 修复隐藏播放器用户头像时评论区头像也被隐藏的问题 ([ce05b97](https://github.com/wan-kong/fuck-douyin/commit/ce05b97))
+
+### ❤️ Contributors
+
+- Wankong
+
 ## v0.0.4...v0.0.5
 
 [compare changes](https://github.com/wan-kong/fuck-douyin/compare/v0.0.4...v0.0.5)
