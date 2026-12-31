@@ -1,0 +1,17 @@
+{
+  "output": "CHANGELOG.md",
+  "hideAuthorEmail": true,
+  "types": {
+    "feat": { "title": "🚀 新功能", "semver": "minor" },
+    "perf": { "title": "🔥 性能优化", "semver": "patch" },
+    "fix": { "title": "🩹 问题修复", "semver": "patch" },
+    "refactor": { "title": "💅 代码重构", "semver": "patch" },
+    "style": { "title": "🎨 样式调整" },
+    "docs": { "title": "📖 文档" },
+    "build": { "title": "📦 构建", "semver": "patch" },
+    "types": { "title": "🌊 类型", "semver": "patch" },
+    "chore": { "title": "🏡 维护" },
+    "test": { "title": "✅ 测试" },
+    "ci": { "title": "🤖 CI" }
+  }
+}
