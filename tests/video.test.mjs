@@ -268,3 +268,51 @@ test('切换到后台后停止检测，回到前台只恢复一组任务', async
   assert.deepEqual(f.keys, ['ArrowDown']);
   stop();
 });
+
+test('隐藏用户头像样式限定在播放器侧栏，避免误伤左侧导航栏直播入口', () => {
+  const f = feed();
+  f.config.video.autoHD = false;
+  f.config.video.removeAvatar = true;
+  const stop = f.start();
+  const css = f.nodes.get('fd-video-actions-style')?.textContent ?? '';
+  const rules = css.split('\n').filter(Boolean);
+  assert.ok(rules.length > 0);
+  for (const rule of rules) {
+    assert.match(rule, /^\[data-fd-player\] /);
+    assert.doesNotMatch(rule, /div:has\(>a\[href\*="\/\/live\.douyin\.com"\]\)\{/);
+  }
+  assert.match(css, /div\[data-click-from="click_icon"\]:has\(\[data-e2e="video-avatar"\], \[data-e2e="feed-follow-icon"\], \[data-e2e="live-avatar"\]\)/);
+  assert.match(css, />div>a\[href\*="\/\/live\.douyin\.com"\] img\):has\(~ :is\(/);
+  stop();
+});
+
+test('顶部栏右侧功能按钮支持按项自定义隐藏，且只作用于菜单直接子项', () => {
+  const f = feed();
+  f.config.video.autoHD = false;
+  const stop = f.start();
+  f.config.video.hideHeaderRecharge = true;
+  f.config.video.hideHeaderClient = true;
+  f.config.video.hideHeaderMore = true;
+  f.config.video.hideHeaderWallpaper = true;
+  f.config.video.hideHeaderNotice = true;
+  f.config.video.hideHeaderMessage = true;
+  f.config.video.hideHeaderPost = true;
+  f.config.video.hideHeaderAvatar = true;
+  const css = f.nodes.get('fd-video-actions-style')?.textContent ?? '';
+  const rules = css.split('\n').filter(Boolean);
+  assert.equal(rules.length, 9);
+  for (const rule of rules) {
+    assert.match(rule, /^#douyin-header-menuCt pace-island > div > (div|ul):(has|not)\(/);
+  }
+  assert.match(css, /\.rechargeMountEl/);
+  assert.match(css, /a\[href\*="\/download\/pc\/"\]/);
+  assert.match(css, /M17 8\.75H7V7\.25H17V8\.75Z/);
+  assert.match(css, /M9\.10335 4\.79386/);
+  assert.match(css, /M11\.9998 4\.50037/);
+  assert.match(css, /\[data-e2e="im-entry"\]/);
+  assert.match(css, /M11\.3487 4\.90125/);
+  assert.match(css, /a\[href\*="\/user\/self"\]/);
+  f.config.enabled = false;
+  assert.equal(f.nodes.has('fd-video-actions-style'), false);
+  stop();
+});

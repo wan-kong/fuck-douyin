@@ -1,10 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, useTemplateRef } from 'vue';
+import { computed, onMounted, reactive, ref, useTemplateRef } from 'vue';
 import ToggleRow from './ToggleRow.vue';
 import FdSwitch from './FdSwitch.vue';
 import FdIcon from './FdIcon.vue';
 import { config, resetConfig, activeCount } from '@/config/store';
-import { SCHEMA, type ConfigGroup, type ConfigValue, type GroupId } from '@/config/schema';
+import {
+  SCHEMA,
+  type ConfigGroup,
+  type ConfigItem,
+  type ConfigSection,
+  type ConfigValue,
+  type GroupId,
+} from '@/config/schema';
 import { isLiveHost } from '@/core/hosts';
 import { issues } from '@/core/diagnostics';
 
@@ -17,6 +24,52 @@ const values = computed<Record<string, ConfigValue>>(() => config[active.value])
 const messages = computed(() => Object.values(issues));
 const closeButton = useTemplateRef('closeButton');
 onMounted(() => closeButton.value?.focus({ preventScroll: true }));
+
+const openSections = reactive<Record<string, boolean>>({});
+for (const group of SCHEMA as readonly ConfigGroup[]) {
+  for (const section of group.sections ?? []) {
+    openSections[`${group.id}:${section.id}`] = section.defaultOpen ?? true;
+  }
+}
+
+interface SectionBlock {
+  section: ConfigSection;
+  items: ConfigItem[];
+  open: boolean;
+  enabledCount: number;
+  totalBool: number;
+  disabled: boolean;
+}
+
+const sectionBlocks = computed<SectionBlock[]>(() => {
+  const group = activeGroup.value;
+  if (!group.sections?.length) return [];
+  const current = values.value;
+  return group.sections.map((section) => {
+    const items = group.items.filter((item) => item.section === section.id);
+    const boolItems = items.filter((item) => item.type !== 'number');
+    const enabledCount = boolItems.filter((item) => !item.disabled && current[item.key] === true).length;
+    const disabled = Boolean(section.disabledWhen && current[section.disabledWhen] === true);
+    return {
+      section,
+      items,
+      open: openSections[`${group.id}:${section.id}`] ?? true,
+      enabledCount,
+      totalBool: boolItems.length,
+      disabled,
+    };
+  });
+});
+
+function toggleSection(sectionId: string) {
+  const key = `${active.value}:${sectionId}`;
+  openSections[key] = !(openSections[key] ?? true);
+}
+
+function toggleChip(item: ConfigItem, disabled: boolean) {
+  if (disabled || item.type === 'number') return;
+  values.value[item.key] = values.value[item.key] !== true;
+}
 </script>
 
 <template>
@@ -76,7 +129,68 @@ onMounted(() => closeButton.value?.focus({ preventScroll: true }));
         <p v-for="message in messages" :key="message">{{ message }}</p>
       </div>
       <transition name="swap" mode="out-in">
-        <div :key="active" class="list">
+        <div v-if="sectionBlocks.length" :key="active" class="sections">
+          <section
+            v-for="block in sectionBlocks"
+            :key="block.section.id"
+            class="section"
+            :class="{ collapsed: !block.open, muted: block.disabled }"
+          >
+            <button
+              type="button"
+              class="sec-head"
+              :aria-expanded="block.open"
+              @click="toggleSection(block.section.id)"
+            >
+              <span class="sec-title">{{ block.section.title }}</span>
+              <span v-if="block.disabled && block.section.disabledReason" class="sec-note">
+                {{ block.section.disabledReason }}
+              </span>
+              <span
+                v-else-if="block.totalBool"
+                class="sec-badge"
+                :class="{ active: block.enabledCount > 0 }"
+              >
+                {{ block.enabledCount }}/{{ block.totalBool }}
+              </span>
+              <FdIcon class="sec-arrow" :class="{ open: block.open }" name="RiArrowDownSLine" :size="15" />
+            </button>
+            <div v-show="block.open" class="sec-body">
+              <div v-if="block.section.layout === 'grid'" class="chip-grid">
+                <button
+                  v-for="item in block.items"
+                  :key="item.key"
+                  type="button"
+                  class="chip"
+                  :class="{
+                    on: values[item.key] === true,
+                    disabled: !config.enabled || item.disabled || block.disabled,
+                  }"
+                  :aria-pressed="values[item.key] === true"
+                  :disabled="!config.enabled || item.disabled || block.disabled"
+                  :title="item.desc"
+                  @click="toggleChip(item, !config.enabled || !!item.disabled || block.disabled)"
+                >
+                  <span class="chip-ico">
+                    <FdIcon :name="item.icon" :size="14" />
+                  </span>
+                  <span class="chip-label">{{ item.shortLabel ?? item.label }}</span>
+                  <span class="chip-dot" aria-hidden="true" />
+                </button>
+              </div>
+              <div v-else class="list">
+                <ToggleRow
+                  v-for="item in block.items"
+                  :key="item.key"
+                  :item="item"
+                  v-model="values[item.key]"
+                  :disabled="!config.enabled || item.disabled || block.disabled"
+                />
+              </div>
+            </div>
+          </section>
+        </div>
+        <div v-else :key="active + '-flat'" class="list">
           <ToggleRow
             v-for="item in activeGroup.items"
             :key="item.key"
@@ -266,8 +380,10 @@ onMounted(() => closeButton.value?.focus({ preventScroll: true }));
 .body {
   flex: 1 1 auto;
   min-height: 80px;
+  margin-top: 8px;
   overflow-y: auto;
-  padding: 7px 6px 4px;
+  padding: 8px 10px 8px;
+  border-top: 1px solid var(--fd-border);
 }
 .issues {
   margin: 2px 10px 6px;
@@ -279,6 +395,140 @@ onMounted(() => closeButton.value?.focus({ preventScroll: true }));
   display: flex;
   flex-direction: column;
   gap: 1px;
+}
+
+.sections {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.section {
+  border-radius: var(--fd-radius-sm);
+  border: 1px solid transparent;
+  transition: border-color 0.18s;
+}
+.section.collapsed {
+  border-color: var(--fd-border);
+  background: var(--fd-surface);
+}
+.sec-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 7px 10px;
+  border-radius: var(--fd-radius-sm);
+  text-align: left;
+  transition: background 0.16s;
+}
+.sec-head:hover {
+  background: var(--fd-surface-hover);
+}
+.sec-title {
+  flex: 1 1 auto;
+  font-size: 11.5px;
+  font-weight: 620;
+  letter-spacing: 0.03em;
+  color: var(--fd-text-dim);
+}
+.section.muted .sec-title {
+  color: var(--fd-text-faint);
+}
+.sec-badge {
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 600;
+  font-feature-settings: 'tnum';
+  color: var(--fd-text-faint);
+  background: var(--fd-surface-active);
+}
+.sec-badge.active {
+  color: var(--fd-cyan);
+  background: rgba(37, 244, 238, 0.12);
+}
+.sec-note {
+  font-size: 10px;
+  color: var(--fd-text-faint);
+}
+.sec-arrow {
+  flex: 0 0 auto;
+  color: var(--fd-text-faint);
+  transform: rotate(-90deg);
+  transition: transform 0.2s var(--fd-ease-out);
+}
+.sec-arrow.open {
+  transform: rotate(0deg);
+}
+.sec-body {
+  padding-top: 2px;
+}
+
+.chip-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px 0 2px;
+}
+.chip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 7px 9px;
+  border-radius: var(--fd-radius-sm);
+  background: var(--fd-surface);
+  border: 1px solid var(--fd-border);
+  text-align: left;
+  transition: background 0.16s, border-color 0.16s, opacity 0.16s;
+}
+.chip:hover:not(.disabled) {
+  background: var(--fd-surface-hover);
+  border-color: var(--fd-border-strong);
+}
+.chip.on {
+  background: rgba(37, 244, 238, 0.1);
+  border-color: rgba(37, 244, 238, 0.32);
+}
+.chip.on:hover:not(.disabled) {
+  background: rgba(37, 244, 238, 0.16);
+  border-color: rgba(37, 244, 238, 0.46);
+}
+.chip.disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+.chip-ico {
+  display: grid;
+  place-items: center;
+  flex: 0 0 auto;
+  color: var(--fd-text-dim);
+  transition: color 0.16s;
+}
+.chip.on .chip-ico {
+  color: var(--fd-cyan);
+}
+.chip-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 520;
+  color: var(--fd-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chip-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--fd-border-strong);
+  transition: background 0.16s, box-shadow 0.16s;
+}
+.chip.on .chip-dot {
+  background: var(--fd-cyan);
+  box-shadow: 0 0 8px var(--fd-accent-glow);
 }
 
 .swap-enter-active,

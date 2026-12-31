@@ -14,11 +14,27 @@ interface ItemBase {
   key: string;
   /** Row title shown to the user. */
   label: string;
+  /** Compact label used in 2-column chip grids. */
+  shortLabel?: string;
   /** One-line explanation under the title. */
   desc: string;
   /** remixicon component name, resolved in the panel. */
   icon: string;
+  /** Optional section id within the group. */
+  section?: string;
   disabled?: boolean;
+  disabledReason?: string;
+}
+
+export interface ConfigSection {
+  id: string;
+  title: string;
+  /** 'grid' renders compact 2-column chips; defaults to 'list'. */
+  layout?: 'list' | 'grid';
+  /** Whether the section starts expanded. Defaults to true. */
+  defaultOpen?: boolean;
+  /** Group boolean key that makes this section redundant when enabled. */
+  disabledWhen?: string;
   disabledReason?: string;
 }
 
@@ -35,6 +51,7 @@ interface GroupDefinition {
   subtitle: string;
   /** remixicon component name for the tab. */
   icon: string;
+  sections?: readonly ConfigSection[];
   items: readonly ConfigItem[];
 }
 
@@ -44,9 +61,23 @@ export const SCHEMA = [
     title: '视频',
     subtitle: '净化与增强短视频播放器',
     icon: 'RiPlayCircleLine',
+    sections: [
+      { id: 'playback', title: '播放与跳过', layout: 'list', defaultOpen: true },
+      { id: 'layout', title: '页面布局', layout: 'list', defaultOpen: true },
+      {
+        id: 'header',
+        title: '顶部栏按钮',
+        layout: 'grid',
+        defaultOpen: false,
+        disabledWhen: 'hideHeader',
+        disabledReason: '顶部栏已隐藏',
+      },
+      { id: 'sidebar', title: '播放器侧栏', layout: 'grid', defaultOpen: false },
+    ],
     items: [
       {
         key: 'skipAd',
+        section: 'playback',
         label: '自动跳过广告',
         desc: '沿当前浏览方向跳过信息流广告',
         default: true,
@@ -54,6 +85,7 @@ export const SCHEMA = [
       },
       {
         key: 'skipLive',
+        section: 'playback',
         label: '自动跳过直播',
         desc: '沿当前浏览方向跳过直播卡片',
         default: true,
@@ -61,6 +93,7 @@ export const SCHEMA = [
       },
       {
         key: 'skipShop',
+        section: 'playback',
         label: '自动跳过购物',
         desc: '沿当前浏览方向跳过购物 / 带货内容',
         default: false,
@@ -68,6 +101,7 @@ export const SCHEMA = [
       },
       {
         key: 'showSkipToast',
+        section: 'playback',
         label: '显示跳过提示',
         desc: '自动跳过内容时显示简短提示',
         default: true,
@@ -75,76 +109,15 @@ export const SCHEMA = [
       },
       {
         key: 'autoHD',
+        section: 'playback',
         label: '自动最高清晰度',
         desc: '播放时自动切换到最高画质',
         default: true,
         icon: 'RiHdLine',
       },
       {
-        key: 'hideHeader',
-        label: '隐藏顶部栏',
-        desc: '隐藏页面顶部栏，并释放其占用的 56px 高度',
-        default: false,
-        icon: 'RiFullscreenLine',
-      },
-      {
-        key: 'hideNavigation',
-        label: '隐藏导航栏',
-        desc: '隐藏页面左侧导航栏',
-        default: false,
-        icon: 'RiSpam2Line',
-      },
-      {
-        key: 'removeAvatar',
-        label: '隐藏用户头像',
-        desc: '移除播放器侧边的头像与关注入口',
-        default: false,
-        icon: 'RiUserLine',
-      },
-      {
-        key: 'removeLike',
-        label: '隐藏点赞按钮',
-        desc: '移除播放器侧边的点赞入口',
-        default: false,
-        icon: 'RiHeartLine',
-      },
-      {
-        key: 'removeShare',
-        label: '隐藏分享按钮',
-        desc: '移除播放器侧边的分享入口',
-        default: false,
-        icon: 'RiShareForwardLine',
-      },
-      {
-        key: 'removeFavorite',
-        label: '隐藏收藏按钮',
-        desc: '移除播放器侧边的收藏入口',
-        default: false,
-        icon: 'RiStarLine',
-      },
-      {
-        key: 'removeComment',
-        label: '隐藏评论入口',
-        desc: '移除播放器侧边的评论入口',
-        default: false,
-        icon: 'RiChat3Line',
-      },
-      {
-        key: 'removeListen',
-        label: '隐藏听抖音按钮',
-        desc: '移除播放器侧边的“听抖音”入口',
-        default: false,
-        icon: 'RiHeadphoneLine',
-      },
-      {
-        key: 'removeMore',
-        label: '隐藏更多按钮',
-        desc: '移除播放器侧边的“…”更多菜单入口',
-        default: false,
-        icon: 'RiMoreLine',
-      },
-      {
         key: 'detectInterval',
+        section: 'playback',
         type: 'number',
         label: '检测间隔',
         desc: '广告 / 直播 / 购物检测频率',
@@ -154,6 +127,157 @@ export const SCHEMA = [
         step: 50,
         unit: 'ms',
         icon: 'RiRefreshLine',
+      },
+      {
+        key: 'hideHeader',
+        section: 'layout',
+        label: '隐藏顶部栏',
+        desc: '隐藏页面顶部栏，并释放其占用的 56px 高度',
+        default: false,
+        icon: 'RiFullscreenLine',
+      },
+      {
+        key: 'hideNavigation',
+        section: 'layout',
+        label: '隐藏导航栏',
+        desc: '隐藏页面左侧导航栏',
+        default: false,
+        icon: 'RiSpam2Line',
+      },
+      {
+        key: 'hideHeaderRecharge',
+        section: 'header',
+        label: '隐藏充钻石按钮',
+        shortLabel: '充钻石',
+        desc: '隐藏顶部栏右侧的“充钻石”入口',
+        default: false,
+        icon: 'RiVipDiamondLine',
+      },
+      {
+        key: 'hideHeaderClient',
+        section: 'header',
+        label: '隐藏客户端按钮',
+        shortLabel: '客户端',
+        desc: '隐藏顶部栏右侧的“客户端”下载入口',
+        default: false,
+        icon: 'RiDownloadLine',
+      },
+      {
+        key: 'hideHeaderMore',
+        section: 'header',
+        label: '隐藏顶部更多按钮',
+        shortLabel: '更多',
+        desc: '隐藏窄屏时顶部栏折叠出的“更多”入口',
+        default: false,
+        icon: 'RiMoreLine',
+      },
+      {
+        key: 'hideHeaderWallpaper',
+        section: 'header',
+        label: '隐藏壁纸按钮',
+        shortLabel: '壁纸',
+        desc: '隐藏顶部栏右侧的“壁纸”入口',
+        default: false,
+        icon: 'RiSparkling2Line',
+      },
+      {
+        key: 'hideHeaderNotice',
+        section: 'header',
+        label: '隐藏通知按钮',
+        shortLabel: '通知',
+        desc: '隐藏顶部栏右侧的“通知”入口',
+        default: false,
+        icon: 'RiNotification3Line',
+      },
+      {
+        key: 'hideHeaderMessage',
+        section: 'header',
+        label: '隐藏消息按钮',
+        shortLabel: '消息',
+        desc: '隐藏顶部栏右侧的“消息”入口',
+        default: false,
+        icon: 'RiChat3Line',
+      },
+      {
+        key: 'hideHeaderPost',
+        section: 'header',
+        label: '隐藏投稿按钮',
+        shortLabel: '投稿',
+        desc: '隐藏顶部栏右侧的“投稿”入口',
+        default: false,
+        icon: 'RiAddBoxLine',
+      },
+      {
+        key: 'hideHeaderAvatar',
+        section: 'header',
+        label: '隐藏顶部头像',
+        shortLabel: '顶部头像',
+        desc: '隐藏顶部栏右侧的个人头像入口',
+        default: false,
+        icon: 'RiUserLine',
+      },
+      {
+        key: 'removeAvatar',
+        section: 'sidebar',
+        label: '隐藏用户头像',
+        shortLabel: '用户头像',
+        desc: '移除播放器侧边的头像与关注入口',
+        default: false,
+        icon: 'RiUserLine',
+      },
+      {
+        key: 'removeLike',
+        section: 'sidebar',
+        label: '隐藏点赞按钮',
+        shortLabel: '点赞',
+        desc: '移除播放器侧边的点赞入口',
+        default: false,
+        icon: 'RiHeartLine',
+      },
+      {
+        key: 'removeShare',
+        section: 'sidebar',
+        label: '隐藏分享按钮',
+        shortLabel: '分享',
+        desc: '移除播放器侧边的分享入口',
+        default: false,
+        icon: 'RiShareForwardLine',
+      },
+      {
+        key: 'removeFavorite',
+        section: 'sidebar',
+        label: '隐藏收藏按钮',
+        shortLabel: '收藏',
+        desc: '移除播放器侧边的收藏入口',
+        default: false,
+        icon: 'RiStarLine',
+      },
+      {
+        key: 'removeComment',
+        section: 'sidebar',
+        label: '隐藏评论入口',
+        shortLabel: '评论',
+        desc: '移除播放器侧边的评论入口',
+        default: false,
+        icon: 'RiChat3Line',
+      },
+      {
+        key: 'removeListen',
+        section: 'sidebar',
+        label: '隐藏听抖音/看相关',
+        shortLabel: '听抖音/看相关',
+        desc: '移除播放器侧边的“听抖音/看相关”入口',
+        default: false,
+        icon: 'RiHeadphoneLine',
+      },
+      {
+        key: 'removeMore',
+        section: 'sidebar',
+        label: '隐藏更多按钮',
+        shortLabel: '更多',
+        desc: '移除播放器侧边的“…”更多菜单入口',
+        default: false,
+        icon: 'RiMoreLine',
       },
     ],
   },

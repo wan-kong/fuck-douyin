@@ -18,12 +18,14 @@ export const CART = '[data-e2e="video-cart-entry"]';
 export const LIVE_AVATAR = '[data-e2e="video-avatar"], [data-e2e="feed-follow-icon"]';
 
 // Scope structural fallbacks to the current player's action bar. A link to a
-// live room elsewhere on the page is not necessarily an author's avatar.
+// live room elsewhere on the page (e.g. left navigation's tab-live) is not an
+// author's avatar.
 export const ACTION_SELECTORS = {
   removeAvatar: [
+    'div[data-click-from="click_icon"]:has([data-e2e="video-avatar"], [data-e2e="feed-follow-icon"], [data-e2e="live-avatar"])',
     'div:has(>[data-e2e="video-avatar"])',
     'div:has(>[data-e2e="feed-follow-icon"])',
-    `div:has(>a[href*="//live.douyin.com"] img):has(~ :is(${ACTION}), ~ div :is(${ACTION}))`,
+    `div:has(>a[href*="//live.douyin.com"] img, >div>a[href*="//live.douyin.com"] img):has(~ :is(${ACTION}), ~ div :is(${ACTION}))`,
   ],
   removeLike: [
     '[data-e2e="video-player-digg"]',
@@ -37,4 +39,34 @@ export const ACTION_SELECTORS = {
   ],
   removeListen: ['div[aria-describedby]:not(:has([data-e2e])):has(+ [data-e2e="video-play-more"])'],
   removeMore: ['[data-e2e="video-play-more"]'],
+};
+
+const HEADER_MENU = '#douyin-header-menuCt pace-island > div';
+
+export const HEADER_ACTION_SELECTORS = {
+  hideHeaderRecharge: [
+    `${HEADER_MENU} > div:has(.rechargeMountEl, path[d^="M12.8013 19.9762"])`,
+  ],
+  hideHeaderClient: [
+    `${HEADER_MENU} > div:has(a[href*="/download/pc/"], a[download], path[d^="M18 18.75H6V17.25H18V18.75Z"])`,
+  ],
+  hideHeaderMore: [
+    `${HEADER_MENU} > div:has(path[d^="M17 8.75H7V7.25H17V8.75Z"])`,
+  ],
+  hideHeaderWallpaper: [
+    `${HEADER_MENU} > div:has(path[d^="M9.10335 4.79386"])`,
+  ],
+  hideHeaderNotice: [
+    `${HEADER_MENU} > ul:has(path[d^="M11.9998 4.50037"])`,
+    `${HEADER_MENU} > ul:not(:has([data-e2e="im-entry"], #pushListBoxId)):has([data-e2e="something-button"])`,
+  ],
+  hideHeaderMessage: [
+    `${HEADER_MENU} > ul:has([data-e2e="im-entry"], #pushListBoxId)`,
+  ],
+  hideHeaderPost: [
+    `${HEADER_MENU} > div:has(path[d^="M11.3487 4.90125"])`,
+  ],
+  hideHeaderAvatar: [
+    `${HEADER_MENU} > div:has(a[href*="/user/self"])`,
+  ],
 };
