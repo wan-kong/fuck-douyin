@@ -1,4 +1,4 @@
-import { watch } from 'vue';
+import { effect } from '@preact/signals';
 import { config } from '@/config/store';
 import { syncStyle } from '@/core/dom';
 import { ACTION_SELECTORS, HEADER_ACTION_SELECTORS } from '@/core/selectors';
@@ -34,7 +34,7 @@ function css(): string {
 }
 
 export function startVideoActionsEngine(): () => void {
-  const stop = watch(css, (text) => syncStyle(STYLE_ID, text), { immediate: true, flush: 'sync' });
+  const stop = effect(() => syncStyle(STYLE_ID, css()));
   return () => {
     stop();
     syncStyle(STYLE_ID, '');

@@ -1,4 +1,4 @@
-import { watch, type ShallowRef } from 'vue';
+import { effect, type ReadonlySignal } from '@preact/signals';
 import { config } from '@/config/store';
 import { reportIssue } from '@/core/diagnostics';
 import { pageVisible } from '@/core/lifecycle';
@@ -60,7 +60,7 @@ function skipReason(root: HTMLElement): string | null {
 
 function busy(): boolean {
   const focus = document.activeElement;
-  if (focus?.closest(IGNORE_INPUT) || document.querySelector('#fd-root-box .panel')) return true;
+  if (focus?.closest(IGNORE_INPUT) || document.querySelector('#fd-root-box .fd-panel')) return true;
   for (const panel of document.querySelectorAll(SIDEBAR)) {
     const rect = panel.getBoundingClientRect();
     if (!rect.width || !rect.height || rect.right <= 0 || rect.left >= window.innerWidth ||
@@ -117,14 +117,15 @@ function trackDirection(signal: AbortSignal) {
   };
 }
 
-function watchFeed(player: Readonly<ShallowRef<ActivePlayer | null>>): () => void {
+function watchFeed(player: ReadonlySignal<ActivePlayer | null>): () => void {
   const controller = new AbortController();
   const navigate = trackDirection(controller.signal);
   let pending: { item: ActivePlayer; reason: string; deadline: number } | null = null;
   let confirmation: number | undefined;
   let nextAllowed = 0;
 
-  const stop = watch(player, (item, _, onCleanup) => {
+  const stop = effect(() => {
+    const item = player.value;
     if (!item) return;
     if (!isFeedCard(item.root)) {
       window.clearTimeout(confirmation);
@@ -184,12 +185,12 @@ function watchFeed(player: Readonly<ShallowRef<ActivePlayer | null>>): () => voi
     schedule();
     // Recheck a previously hidden marker or a closed drawer, without a hot loop.
     const fallback = window.setInterval(schedule, 4000);
-    onCleanup(() => {
+    return () => {
       window.clearTimeout(timer);
       window.clearInterval(fallback);
       observer.disconnect();
-    });
-  }, { immediate: true, flush: 'sync' });
+    };
+  });
 
   return () => {
     stop();
@@ -200,17 +201,18 @@ function watchFeed(player: Readonly<ShallowRef<ActivePlayer | null>>): () => voi
   };
 }
 
-export function startSkipEngine(player: Readonly<ShallowRef<ActivePlayer | null>>): () => void {
-  const stop = watch(
-    [() => config.enabled, pageVisible, () => config.video.skipAd, () => config.video.skipShop,
-      () => config.video.skipLive, () => config.video.detectInterval],
-    ([enabled, visible, ads, shop, live], _, onCleanup) => {
-      if (enabled && visible && (ads || shop || live)) onCleanup(watchFeed(player));
-    },
-    { immediate: true, flush: 'sync' },
-  );
-  const stopToast = watch(() => config.video.showSkipToast, (show) => {
-    if (!show) dismissToast();
+export function startSkipEngine(player: ReadonlySignal<ActivePlayer | null>): () => void {
+  const stop = effect(() => {
+    const enabled = config.enabled;
+    const visible = pageVisible.value;
+    const ads = config.video.skipAd;
+    const shop = config.video.skipShop;
+    const live = config.video.skipLive;
+    void config.video.detectInterval;
+    if (enabled && visible && (ads || shop || live)) return watchFeed(player);
+  });
+  const stopToast = effect(() => {
+    if (!config.video.showSkipToast) dismissToast();
   });
   return () => {
     stopToast();

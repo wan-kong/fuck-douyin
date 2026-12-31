@@ -1,6 +1,5 @@
 import { defineConfig } from 'vite';
-import vue from '@vitejs/plugin-vue';
-import monkey, { cdn } from 'vite-plugin-monkey';
+import monkey from 'vite-plugin-monkey';
 import path from 'node:path';
 import { matches } from './src/core/hosts';
 import { version } from './package.json';
@@ -27,7 +26,6 @@ export default defineConfig({
     },
   },
   plugins: [
-    vue(),
     monkey({
       entry: 'src/main.ts',
       userscript: {
@@ -39,11 +37,6 @@ export default defineConfig({
         match: matches,
         noframes: true,
         'run-at': 'document-idle',
-      },
-      build: {
-        externalGlobals: {
-          vue: cdn.jsdelivr('Vue', 'dist/vue.global.prod.js'),
-        },
       },
     }),
   ],

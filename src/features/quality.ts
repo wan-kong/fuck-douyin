@@ -1,4 +1,4 @@
-import { watch, type ShallowRef } from 'vue';
+import { effect, type ReadonlySignal } from '@preact/signals';
 import { config } from '@/config/store';
 import { reportIssue } from '@/core/diagnostics';
 import { delay, pageVisible } from '@/core/lifecycle';
@@ -94,20 +94,17 @@ async function selectQuality(active: ActivePlayer, signal: AbortSignal): Promise
   if (current()) reportIssue(ISSUE, failure);
 }
 
-export function startQualityEngine(player: Readonly<ShallowRef<ActivePlayer | null>>): () => void {
-  return watch(
-    () => config.enabled && config.video.autoHD && pageVisible.value ? player.value : null,
-    (active, _, onCleanup) => {
-      if (!active?.video) return;
-      const controller = new AbortController();
-      onCleanup(() => {
-        controller.abort();
-        reportIssue(ISSUE, null);
-      });
-      void selectQuality(active, controller.signal).catch(() => {
-        if (!controller.signal.aborted) reportIssue(ISSUE, '视频画质设置失败');
-      });
-    },
-    { immediate: true, flush: 'sync' },
-  );
+export function startQualityEngine(player: ReadonlySignal<ActivePlayer | null>): () => void {
+  return effect(() => {
+    const active = config.enabled && config.video.autoHD && pageVisible.value ? player.value : null;
+    if (!active?.video) return;
+    const controller = new AbortController();
+    void selectQuality(active, controller.signal).catch(() => {
+      if (!controller.signal.aborted) reportIssue(ISSUE, '视频画质设置失败');
+    });
+    return () => {
+      controller.abort();
+      reportIssue(ISSUE, null);
+    };
+  });
 }

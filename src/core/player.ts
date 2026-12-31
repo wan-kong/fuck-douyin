@@ -1,4 +1,4 @@
-import { shallowRef, watch } from 'vue';
+import { effect, signal } from '@preact/signals';
 import { config } from '@/config/store';
 import { pageVisible } from './lifecycle';
 import { ACTION, ACTIVE_CARD, FEED_CARD, FEED_LIST, PLAYER, SIDEBAR, SLIDE, VIDEO_ID_ATTRIBUTES } from './selectors';
@@ -85,59 +85,55 @@ export function isCurrentPlayer(player: ActivePlayer): boolean {
 }
 
 export function trackPlayer(needed: () => boolean) {
-  const player = shallowRef<ActivePlayer | null>(null);
-  const stop = watch(
-    () => config.enabled && pageVisible.value && needed(),
-    (enabled, _, onCleanup) => {
-      if (!enabled) return;
-      const controller = new AbortController();
-      const options = { capture: true, signal: controller.signal };
-      const observer = new MutationObserver(schedule);
-      let timer: number | undefined;
+  const player = signal<ActivePlayer | null>(null);
+  const stop = effect(() => {
+    if (!(config.enabled && pageVisible.value && needed())) return;
+    const controller = new AbortController();
+    const options = { capture: true, signal: controller.signal };
+    const observer = new MutationObserver(schedule);
+    let timer: number | undefined;
 
-      function refresh() {
-        timer = undefined;
-        const next = findActivePlayer();
-        if (samePlayer(player.value, next)) return;
-        observer.disconnect();
-        player.value?.root.removeAttribute('data-fd-player');
-        if (next) {
-          next.root.setAttribute('data-fd-player', '');
-          observer.observe(next.root, {
-            subtree: true, attributes: true,
-            attributeFilter: ['src', 'data-e2e', 'aria-hidden', ...VIDEO_ID_ATTRIBUTES],
-          });
-          if (next.root.parentElement) observer.observe(next.root.parentElement, { childList: true });
-        }
-        player.value = next;
+    function refresh() {
+      timer = undefined;
+      const next = findActivePlayer();
+      if (samePlayer(player.peek(), next)) return;
+      observer.disconnect();
+      player.peek()?.root.removeAttribute('data-fd-player');
+      if (next) {
+        next.root.setAttribute('data-fd-player', '');
+        observer.observe(next.root, {
+          subtree: true, attributes: true,
+          attributeFilter: ['src', 'data-e2e', 'aria-hidden', ...VIDEO_ID_ATTRIBUTES],
+        });
+        if (next.root.parentElement) observer.observe(next.root.parentElement, { childList: true });
       }
+      player.value = next;
+    }
 
-      function schedule() {
-        if (timer === undefined) timer = window.setTimeout(refresh, 80);
-      }
+    function schedule() {
+      if (timer === undefined) timer = window.setTimeout(refresh, 80);
+    }
 
-      for (const event of ['play', 'loadedmetadata', 'emptied', 'scrollend']) {
-        document.addEventListener(event, schedule, options);
-      }
-      document.addEventListener('transitionend', (event) => {
-        if (event.propertyName === 'transform' && event.target instanceof Element &&
-            event.target.matches(`.swiper-wrapper, ${FEED_LIST}, ${FEED_CARD}, ${SLIDE}`)) schedule();
-      }, options);
-      window.addEventListener('popstate', schedule, options);
-      window.addEventListener('resize', schedule, options);
-      // Covers silent SPA replacements and slides without media events.
-      const fallback = window.setInterval(schedule, 3000);
-      refresh();
-      onCleanup(() => {
-        controller.abort();
-        observer.disconnect();
-        window.clearInterval(fallback);
-        window.clearTimeout(timer);
-        player.value?.root.removeAttribute('data-fd-player');
-        player.value = null;
-      });
-    },
-    { immediate: true, flush: 'sync' },
-  );
+    for (const event of ['play', 'loadedmetadata', 'emptied', 'scrollend']) {
+      document.addEventListener(event, schedule, options);
+    }
+    document.addEventListener('transitionend', (event) => {
+      if (event.propertyName === 'transform' && event.target instanceof Element &&
+          event.target.matches(`.swiper-wrapper, ${FEED_LIST}, ${FEED_CARD}, ${SLIDE}`)) schedule();
+    }, options);
+    window.addEventListener('popstate', schedule, options);
+    window.addEventListener('resize', schedule, options);
+    // Covers silent SPA replacements and slides without media events.
+    const fallback = window.setInterval(schedule, 3000);
+    refresh();
+    return () => {
+      controller.abort();
+      observer.disconnect();
+      window.clearInterval(fallback);
+      window.clearTimeout(timer);
+      player.peek()?.root.removeAttribute('data-fd-player');
+      player.value = null;
+    };
+  });
   return { player, stop };
 }

@@ -1,4 +1,4 @@
-import { effectScope, shallowRef, watch } from 'vue';
+import { effect, signal } from '@preact/signals';
 import { config } from '@/config/store';
 import { reportIssue } from '@/core/diagnostics';
 import { syncStyle } from '@/core/dom';
@@ -8,7 +8,6 @@ import { applyPanel, selectOriginal, type RoomRun } from './live/settings';
 
 const STYLE_ID = 'fd-live-style';
 const RETRY_MS = [0, 750, 1500, 3000, 5000];
-const WATCH = { immediate: true, flush: 'sync' } as const;
 
 function css(): string {
   if (!config.enabled) return '';
@@ -96,13 +95,13 @@ async function automate(run: RoomRun, jobs: Job[]): Promise<void> {
   }
 }
 
-function watchAutomation(): void {
-  const room = shallowRef<Room | null>(null);
+function watchAutomation(): () => void {
+  const room = signal<Room | null>(null);
   const jobs: Job[] = TASKS.map((task) => ({ ...task, attempts: 0, clicks: 0, done: false }));
   const enabled = () => config.enabled && pageVisible.value && jobs.some((job) => config.live[job.key]);
 
-  watch(enabled, (active, _, onCleanup) => {
-    if (!active) return;
+  const stopRoom = effect(() => {
+    if (!enabled()) return;
     const observer = new MutationObserver(refresh);
     let observedParent: HTMLElement | null = null;
     function refresh(): void {
@@ -115,7 +114,8 @@ function watchAutomation(): void {
         if (parent) observer.observe(parent, { childList: true });
         observedParent = parent;
       }
-      if (room.value?.path === path && room.value.player === player) return;
+      const prev = room.peek();
+      if (prev?.path === path && prev.player === player) return;
       room.value = { path, player };
     }
     refresh();
@@ -124,51 +124,62 @@ function watchAutomation(): void {
     // SPA pushState fallback in browsers without the Navigation API. Also
     // handles whole-player subtree replacements and a late first mount.
     const timer = window.setInterval(refresh, 3000);
-    onCleanup(() => {
+    return () => {
       window.clearInterval(timer);
       observer.disconnect();
       window.removeEventListener('popstate', refresh);
       window.navigation?.removeEventListener('currententrychange', refresh);
-    });
-  }, WATCH);
+    };
+  });
 
-  watch([room, pageVisible, () => config.enabled, ...jobs.map((job) => () => config.live[job.key])],
-    ([snapshot], [previous], onCleanup) => {
-      for (const job of jobs) {
-        if (snapshot !== previous || !config.enabled || !config.live[job.key]) {
-          Object.assign(job, { attempts: 0, clicks: 0, done: false });
-          reportIssue(job.id, null);
-        }
+  let previous: Room | null = null;
+  const stopJobs = effect(() => {
+    const snapshot = room.value;
+    const visible = pageVisible.value;
+    const isEnabled = config.enabled;
+    for (const job of jobs) {
+      const flag = config.live[job.key];
+      if (snapshot !== previous || !isEnabled || !flag) {
+        Object.assign(job, { attempts: 0, clicks: 0, done: false });
+        reportIssue(job.id, null);
       }
-      if (!snapshot || !enabled() || (snapshot.path === '/' && !snapshot.player)) return;
-      const controller = new AbortController();
-      const { signal } = controller;
-      const { path, player } = snapshot;
-      onCleanup(() => {
-        controller.abort();
-        reportIssue('live.controls', null);
-      });
-      const current = () => !signal.aborted && pageVisible.value && config.enabled &&
-        location.pathname === path && (!player || player.isConnected);
-      const activeJobs = jobs.filter((job) => config.live[job.key]);
-      void automate({ signal, player, current }, activeJobs).catch(() => {
-        if (current()) reportIssue('live.controls', '直播间控件操作失败');
-      });
-    }, WATCH);
+    }
+    previous = snapshot;
+    if (!snapshot || !visible || !isEnabled || !jobs.some((job) => config.live[job.key]) ||
+        (snapshot.path === '/' && !snapshot.player)) return;
+    const controller = new AbortController();
+    const { signal: abortSignal } = controller;
+    const { path, player } = snapshot;
+    const current = () => !abortSignal.aborted && pageVisible.value && config.enabled &&
+      location.pathname === path && (!player || player.isConnected);
+    const activeJobs = jobs.filter((job) => config.live[job.key]);
+    void automate({ signal: abortSignal, player, current }, activeJobs).catch(() => {
+      if (current()) reportIssue('live.controls', '直播间控件操作失败');
+    });
+    return () => {
+      controller.abort();
+      reportIssue('live.controls', null);
+    };
+  });
+
+  return () => {
+    stopJobs();
+    stopRoom();
+  };
 }
 
 export function startLiveEngine(): () => void {
-  const scope = effectScope();
-  scope.run(() => {
-    watch(css, (text) => syncStyle(STYLE_ID, text), WATCH);
-    watch(() => config.enabled && pageVisible.value && config.live.removeRoomInfoTags,
-      (active, _, onCleanup) => {
-        if (active) onCleanup(watchTags());
-      }, WATCH);
-    watchAutomation();
-  });
+  const stops = [
+    effect(() => syncStyle(STYLE_ID, css())),
+    effect(() => {
+      if (config.enabled && pageVisible.value && config.live.removeRoomInfoTags) {
+        return watchTags();
+      }
+    }),
+    watchAutomation(),
+  ];
   return () => {
-    scope.stop();
+    for (const stop of stops) stop();
     syncStyle(STYLE_ID, '');
     for (const task of TASKS) reportIssue(task.id, null);
   };
