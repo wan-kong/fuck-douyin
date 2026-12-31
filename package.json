@@ -8,6 +8,7 @@
     "check": "vue-tsc -b && node --test tests/*.test.mjs",
     "build": "vite build",
     "check:dist": "node --check dist/fuck-douyin.user.js && node --test tests/artifacts/*.test.mjs",
+    "changelog": "changelogen --output",
     "preview": "vite preview"
   },
   "dependencies": {
@@ -16,6 +17,7 @@
   "devDependencies": {
     "@types/node": "^25.9.3",
     "@vitejs/plugin-vue": "^6.0.6",
+    "changelogen": "^0.6.2",
     "typescript": "^6.0.3",
     "vite": "^8.0.11",
     "vite-plugin-monkey": "^8.0.0",
