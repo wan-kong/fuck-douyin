@@ -25,7 +25,7 @@ pnpm preview  # 预览构建产物
 
 开发服务器监听 `127.0.0.1:5173`，跨源响应头在 `vite.config.ts` 的 `server.headers` 中配置。生产产物无需开发服务器。
 
-发布工作流依次执行三个独立步骤 `pnpm check`、`pnpm build` 和 `pnpm check:dist`。版本取自 `package.json`，同时用于脚本元数据和面板。标签构建要求标签名为 `v` 加同一版本号，校验通过后才会上传脚本。
+发布流程采用「发版 PR → 合并 → 打 tag 发布」：准备发版时在分支上更新 `package.json` 版本号并运行 `pnpm changelog` 更新 `CHANGELOG.md`，通过 PR 合并到 `main` 后打 `v<version>` 标签推送。标签工作流依次执行 `pnpm check`、`pnpm build`、`pnpm check:dist`，用 `changelogen` 生成本次版本的 release notes，并上传产物与更新说明到 GitHub Release（不反向修改 `main`）。
 
 ## 架构
 
