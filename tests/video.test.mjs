@@ -269,7 +269,7 @@ test('切换到后台后停止检测，回到前台只恢复一组任务', async
   stop();
 });
 
-test('隐藏用户头像样式限定在播放器侧栏，避免误伤左侧导航栏直播入口', () => {
+test('隐藏用户头像保留评论区头像和左侧导航栏直播入口', () => {
   const f = feed();
   f.config.video.autoHD = false;
   f.config.video.removeAvatar = true;
@@ -279,6 +279,7 @@ test('隐藏用户头像样式限定在播放器侧栏，避免误伤左侧导�
   assert.ok(rules.length > 0);
   for (const rule of rules) {
     assert.match(rule, /^\[data-fd-player\] /);
+    assert.ok(rule.endsWith(':not(.comment-item-avatar, .comment-item-avatar *, [data-e2e="comment-list"] *){display:none!important;}'));
     assert.doesNotMatch(rule, /div:has\(>a\[href\*="\/\/live\.douyin\.com"\]\)\{/);
   }
   assert.match(css, /div\[data-click-from="click_icon"\]:has\(\[data-e2e="video-avatar"\], \[data-e2e="feed-follow-icon"\], \[data-e2e="live-avatar"\]\)/);
