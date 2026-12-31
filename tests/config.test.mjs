@@ -1,7 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { nextTick } from 'vue';
 import { runtime } from './runtime.mjs';
+
+const nextTick = () => Promise.resolve();
 
 test('旧配置只保留已知键，缺失项补默认值，数值按范围和步长规整', () => {
   const load = runtime();

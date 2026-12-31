@@ -1,6 +1,6 @@
-import { ref } from 'vue';
+import { signal } from '@preact/signals';
 
-export const pageVisible = ref(true);
+export const pageVisible = signal(true);
 
 export function trackVisibility(): () => void {
   const sync = () => { pageVisible.value = !document.hidden; };

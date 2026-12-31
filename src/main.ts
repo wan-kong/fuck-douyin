@@ -1,6 +1,6 @@
-import { createApp } from 'vue';
+import { h, render } from 'preact';
 import './style.css';
-import App from './App.vue';
+import { App } from './App';
 import { isFeedHost, isLiveHost } from './core/hosts';
 import { startConfigSync } from './config/store';
 import { startFeatures } from './features';
@@ -17,9 +17,8 @@ function mount(): void {
   host.id = HOST_ID;
   document.body.appendChild(host);
 
-  const app = createApp(App);
   const stopConfig = startConfigSync();
-  app.mount(host);
+  render(h(App, null), host);
   const stopFeatures = supported ? startFeatures() : undefined;
 
   // Observe only direct children. Recover from a replaced body without ever
@@ -45,7 +44,7 @@ function mount(): void {
     observer.disconnect();
     stopFeatures?.();
     stopConfig();
-    app.unmount();
+    render(null, host);
     host.remove();
     dispose = undefined;
   };

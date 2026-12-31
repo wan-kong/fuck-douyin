@@ -1,14 +1,20 @@
 // Each simulated userscript tab gets its own module cache, globals and clock.
-// Use the project's TypeScript compiler and the real Vue reactivity system.
+// Use the project's TypeScript compiler and Preact Signals directly.
 import { readFileSync } from 'node:fs';
 import { posix } from 'node:path';
 import { createContext, runInContext } from 'node:vm';
 import ts from 'typescript';
-import * as vue from 'vue';
+import * as signals from '@preact/signals';
+import * as preact from 'preact';
+import * as preactHooks from 'preact/hooks';
 
 const compiled = new Map();
 export function runtime(globals = {}) {
-  const modules = new Map([['vue', vue]]);
+  const modules = new Map([
+    ['@preact/signals', signals],
+    ['preact', preact],
+    ['preact/hooks', preactHooks],
+  ]);
   const context = createContext({ AbortController, ...globals });
   function load(id) {
     if (modules.has(id)) return modules.get(id);

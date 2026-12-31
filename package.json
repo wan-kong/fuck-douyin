@@ -5,22 +5,21 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "check": "vue-tsc -b && node --test tests/*.test.mjs",
+    "check": "tsc -b && node --test tests/*.test.mjs",
     "build": "vite build",
     "check:dist": "node --check dist/fuck-douyin.user.js && node --test tests/artifacts/*.test.mjs",
     "changelog": "changelogen --output",
     "preview": "vite preview"
   },
-  "dependencies": {
-    "vue": "^3.5.34"
-  },
   "devDependencies": {
     "@types/node": "^25.9.3",
-    "@vitejs/plugin-vue": "^6.0.6",
     "changelogen": "^0.6.2",
     "typescript": "^6.0.3",
     "vite": "^8.0.11",
-    "vite-plugin-monkey": "^8.0.0",
-    "vue-tsc": "^3.2.8"
+    "vite-plugin-monkey": "^8.0.0"
+  },
+  "dependencies": {
+    "@preact/signals": "^2.12.0",
+    "preact": "^11.3.0"
   }
 }

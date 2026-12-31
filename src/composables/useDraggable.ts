@@ -1,4 +1,4 @@
-import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue';
+import { useEffect, useMemo, useRef, useState } from 'preact/hooks';
 import { loadValue, saveValue } from '@/config/storage';
 
 const KEY = 'fd_fab_pos';
@@ -46,77 +46,103 @@ export function panelPlacement(pos: Pos, width: number, height: number) {
   };
 }
 
+function clampPos(pos: Pos, width: number, height: number): Pos {
+  const xMargin = Math.max(0, Math.min(MARGIN, (width - SIZE) / 2));
+  const yMargin = Math.max(0, Math.min(MARGIN, (height - SIZE) / 2));
+  return {
+    x: clamp(pos.x, xMargin, width - SIZE - xMargin),
+    y: clamp(pos.y, yMargin, height - SIZE - yMargin),
+  };
+}
+
 export function useDraggable() {
-  const pos = reactive<Pos>({ x: 0, y: 0 });
-  const viewport = reactive({ width: 0, height: 0 });
-  let pointer: number | null = null;
-  const dragging = ref(false);
-  const ready = ref(false);
-  let origin = { px: 0, py: 0, x: 0, y: 0 };
-  let moved = false;
+  const [pos, setPos] = useState<Pos>({ x: 0, y: 0 });
+  const [viewport, setViewport] = useState({ width: 0, height: 0 });
+  const [dragging, setDragging] = useState(false);
+  const [ready, setReady] = useState(false);
 
-  function constrain() {
-    const xMargin = Math.max(0, Math.min(MARGIN, (viewport.width - SIZE) / 2));
-    const yMargin = Math.max(0, Math.min(MARGIN, (viewport.height - SIZE) / 2));
-    pos.x = clamp(pos.x, xMargin, viewport.width - SIZE - xMargin);
-    pos.y = clamp(pos.y, yMargin, viewport.height - SIZE - yMargin);
-  }
+  const posRef = useRef(pos);
+  posRef.current = pos;
+  const vpRef = useRef(viewport);
+  vpRef.current = viewport;
+  const pointerRef = useRef<number | null>(null);
+  const originRef = useRef({ px: 0, py: 0, x: 0, y: 0 });
+  const movedRef = useRef(false);
 
-  function syncViewport() {
-    viewport.width = document.documentElement.clientWidth || window.innerWidth;
-    viewport.height = document.documentElement.clientHeight || window.innerHeight;
-    constrain();
+  useEffect(() => {
+    const readViewport = () => ({
+      width: document.documentElement.clientWidth || window.innerWidth,
+      height: document.documentElement.clientHeight || window.innerHeight,
+    });
+    const vp = readViewport();
+    vpRef.current = vp;
+    setViewport(vp);
+
+    const saved = loadValue<Pos | null>(KEY, null);
+    const initial = saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)
+      ? saved
+      : { x: vp.width - SIZE - DEFAULT_GAP, y: vp.height - SIZE - DEFAULT_GAP };
+    const clamped = clampPos(initial, vp.width, vp.height);
+    posRef.current = clamped;
+    setPos(clamped);
+    setReady(true);
+
+    const onResize = () => {
+      const nextVp = readViewport();
+      vpRef.current = nextVp;
+      setViewport(nextVp);
+      const nextPos = clampPos(posRef.current, nextVp.width, nextVp.height);
+      posRef.current = nextPos;
+      setPos(nextPos);
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  function onPointerDown(e: PointerEvent) {
+    if (e.button !== 0 || pointerRef.current !== null) return;
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    pointerRef.current = e.pointerId;
+    movedRef.current = false;
+    originRef.current = { px: e.clientX, py: e.clientY, x: posRef.current.x, y: posRef.current.y };
   }
 
   function onMove(e: PointerEvent) {
-    if (pointer !== e.pointerId) return;
-    const dx = e.clientX - origin.px;
-    const dy = e.clientY - origin.py;
-    if (!moved && Math.max(Math.abs(dx), Math.abs(dy)) <= DRAG_THRESHOLD) return;
-    moved = true;
-    dragging.value = true;
-    pos.x = origin.x + dx;
-    pos.y = origin.y + dy;
-    constrain();
+    if (pointerRef.current !== e.pointerId) return;
+    const dx = e.clientX - originRef.current.px;
+    const dy = e.clientY - originRef.current.py;
+    if (!movedRef.current && Math.max(Math.abs(dx), Math.abs(dy)) <= DRAG_THRESHOLD) return;
+    movedRef.current = true;
+    setDragging(true);
+    const next = clampPos(
+      { x: originRef.current.x + dx, y: originRef.current.y + dy },
+      vpRef.current.width,
+      vpRef.current.height,
+    );
+    posRef.current = next;
+    setPos(next);
   }
 
   function onUp(e: PointerEvent) {
-    if (pointer !== e.pointerId) return;
-    pointer = null;
-    dragging.value = false;
-    if (moved) saveValue(KEY, { x: pos.x, y: pos.y });
+    if (pointerRef.current !== e.pointerId) return;
+    pointerRef.current = null;
+    setDragging(false);
+    if (movedRef.current) saveValue(KEY, { x: posRef.current.x, y: posRef.current.y });
   }
 
-  function onPointerDown(e: PointerEvent) {
-    if (e.button !== 0 || pointer !== null) return;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    pointer = e.pointerId;
-    moved = false;
-    origin = { px: e.clientX, py: e.clientY, x: pos.x, y: pos.y };
-  }
+  const placement = useMemo(
+    () => panelPlacement(pos, viewport.width, viewport.height),
+    [pos.x, pos.y, viewport.width, viewport.height],
+  );
 
-  function wasDragged() {
-    return moved;
-  }
-
-  const placement = computed(() => panelPlacement(pos, viewport.width, viewport.height));
-
-  onMounted(() => {
-    syncViewport();
-    const saved = loadValue<Pos | null>(KEY, null);
-    if (saved && Number.isFinite(saved.x) && Number.isFinite(saved.y)) {
-      pos.x = saved.x;
-      pos.y = saved.y;
-    } else {
-      pos.x = viewport.width - SIZE - DEFAULT_GAP;
-      pos.y = viewport.height - SIZE - DEFAULT_GAP;
-    }
-    constrain();
-    ready.value = true;
-    window.addEventListener('resize', syncViewport);
-  });
-
-  onBeforeUnmount(() => window.removeEventListener('resize', syncViewport));
-
-  return { pos, dragging, ready, placement, onPointerDown, onMove, onUp, wasDragged };
+  return {
+    pos,
+    dragging,
+    ready,
+    placement,
+    onPointerDown,
+    onMove,
+    onUp,
+    wasDragged: () => movedRef.current,
+  };
 }
