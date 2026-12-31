@@ -23,7 +23,11 @@ test('旧配置只保留已知键，缺失项补默认值，数值按范围和�
   }
   for (const group of SCHEMA) {
     assert.equal(new Set(group.items.map((item) => item.key)).size, group.items.length);
+    const sectionIds = new Set((group.sections ?? []).map((s) => s.id));
     for (const item of [group, ...group.items]) assert.ok(ICON_PATHS[item.icon], item.icon);
+    if (sectionIds.size) {
+      for (const item of group.items) assert.ok(sectionIds.has(item.section), item.key);
+    }
   }
 });
 
